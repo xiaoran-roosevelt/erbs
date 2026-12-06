@@ -53,14 +53,31 @@ test('权值：副主模式下 大王>小王>副主10>其他10>副主2>其他2>�
   }
 });
 
-test('正主模式下：王最大、所有10大于所有2、同点牌权值互异', () => {
+test('正主模式下：王最大、10 按 ♦♣♥♠ 升序、所有10大于所有2', () => {
   const big = cardRank(mkJoker('big'), null);
   const small = cardRank(mkJoker('small'), null);
-  const tens = SUITS.map(s => cardRank(mk(s, '10'), null));
-  const twos = SUITS.map(s => cardRank(mk(s, '2'), null));
   assert.ok(big > small, '大王 > 小王');
-  assert.ok(Math.min(...tens) > Math.max(...twos), '所有 10 都大于所有 2');
-  assert.strictEqual(new Set(tens).size, 4, '四种花色 10 权值互不相同（固定顺序）');
+  // 与反牌等级一致：♦10 < ♣10 < ♥10 < ♠10（原版规则）
+  assert.deepStrictEqual(
+    ['♦', '♣', '♥', '♠'].map(s => cardRank(mk(s, '10'), null)),
+    [13, 14, 15, 16]
+  );
+  assert.deepStrictEqual(
+    ['♦', '♣', '♥', '♠'].map(s => cardRank(mk(s, '2'), null)),
+    [9, 10, 11, 12]
+  );
+  assert.ok(cardRank(mk('♠', '10'), null) > cardRank(mk('♥', '10'), null), '正主下 ♠10 应大于 ♥10');
+  assert.ok(Math.min(...['♦', '♣', '♥', '♠'].map(s => cardRank(mk(s, '10'), null))) >
+    Math.max(...['♦', '♣', '♥', '♠'].map(s => cardRank(mk(s, '2'), null))), '所有 10 都大于所有 2');
+});
+
+test('正主对10：后出 ♠10 应压过先出的 ♥10 并赢得分值', () => {
+  // 用户报告场景：打正主，对方出 ♥10，我跟 ♠10，分值应归我
+  const h10 = mk('♥', '10');
+  const s10 = mk('♠', '10');
+  const single = { type: 'single', len: 1 };
+  const cmp = comparePlay([s10], 1, [h10], 0, 'main', single, null);
+  assert.ok(cmp > 0, '♠10（后出）应压过 ♥10（先出）');
 });
 
 test('对子：同花色同点数或同类型王', () => {

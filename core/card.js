@@ -37,18 +37,19 @@ function cardCat(c, sub) {
 /**
  * 牌的权值：同类别内比较大小用。
  * 副主模式：大王14 > 小王13 > 副主10(12) > 其他10(11) > 副主2(10) > 其他2(9) > 副主A(8)..副主5(1)
- * 正主模式：大王18 > 小王17 > 10(13+花色) > 2(9+花色) > 副牌A(8)..5(1)
+ * 正主模式：大王18 > 小王17 > 10(13+花色位) > 2(9+花色位) > 副牌A(8)..5(1)
+ *   花色位按反牌等级 REV_ORDER（♦<♣<♥<♠）：♠10=16 最大、♦10=13 最小（与原版一致）
  */
 function cardRank(c, sub) {
   if (c.joker) return c.jokerType === 'big' ? (sub ? 14 : 18) : (sub ? 13 : 17);
 
   if (c.rank === '10') {
-    if (!sub) return 13 + SUITS.indexOf(c.suit);
+    if (!sub) return 13 + REV_ORDER.indexOf(c.suit);
     return c.suit === sub ? 12 : 11;
   }
 
   if (c.rank === '2') {
-    if (!sub) return 9 + SUITS.indexOf(c.suit);
+    if (!sub) return 9 + REV_ORDER.indexOf(c.suit);
     return c.suit === sub ? 10 : 9;
   }
 

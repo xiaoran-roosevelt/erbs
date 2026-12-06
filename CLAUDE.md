@@ -51,7 +51,7 @@ npm test        # 等价于 node --test tests/core.test.js tests/engine.test.js 
 ├── tests/                         # node:test 测试套件（core/engine/ai/page 四层）
 ├── cloudfunctions/llm-review/     # LLM 复盘服务（本地跑 tools/review-server.js；云端部署见其 README）
 └── tools/
-    ├── review-server.js           # 本地复盘 HTTP 服务（复用云函数逻辑，开发阶段用）
+    ├── review-server.js           # 本地复盘 HTTP 服务（POST /review 复盘 + POST /log 日志采集；开发阶段用）
     └── .review-server.env         # DeepSeek Key 等配置（gitignore 保护，不入库）
 ```
 
@@ -79,14 +79,33 @@ npm test        # 等价于 node --test tests/core.test.js tests/engine.test.js 
 `this.recap = { round, myHand: ['♠A', ...], events: [...] }`，事件元组：
 `['shout'|'reverse'|'play'|'trick'|'end', 玩家名, 参数]`
 
+## 日志采集（牌局追踪，AI 训练数据 / 问题反馈）
+
+页面层在每局记录 `page.trace = { ver, ts, round, sub, shouter, revWinner, finalHands, events: [...] }`，
+事件 `{ t, type, ... }`（t = 距局开始的毫秒）：
+
+- `deal {seat, card}` 每张发牌（保留发牌顺序，喊牌时机分析用）；`deal-done {hands}` 各家初始手牌
+- `shout / shout-pass / shout-done / rev-turn / rev / rev-pass / rev-done` 喊牌反牌全程（引擎已补发 `reverse-pass` 事件）
+- `trick-begin {leader, no} / turn {seat, isLeader, trick} / play {seat, cards, ms, trick}`（ms = 该座位本手耗时）
+- `trick-end {winner, gained, hands}`（每轮结束各家剩余手牌快照）
+- 人类操作：`sel {card, on}` 选/取消选牌、`hint {cards}` 用提示、`reject {cards, err}` 出牌被拒（含错误文案）
+- `think {seat, ms}` AI 推演耗时；`end {scores, deltas, highSeat}` 结算
+
+存储与上传（[pages/game/game.js](pages/game/game.js) 的 `_tracePush/_flushTrace/_uploadPending`）：
+
+- 本地始终保存最近一局 `erbs_log_last`；大厅「日志设置」配置上传地址（storage `erbs_log_api`）
+- 局末 POST `{ traces: [...] }` 到日志地址；失败进入待传队列 `erbs_log_pending`（≤20 局），下次启动/下局结束时补传
+- 本地开发：`node tools/review-server.js` 提供 `POST /log`，逐局 JSONL 追加到 `tools/logs/erbs-YYYYMMDD.jsonl`（gitignore，不入库）；前端地址填 `http://127.0.0.1:8787/log`
+- 正式环境可将日志地址指向云函数/自建服务入库（当前项目无云环境，JSONL 先落本地；后续可迁移 CloudBase 云开发数据库）
+
 ## 游戏规则概要
 
 - **牌组**：两副标准扑克牌（去掉 3/4/6），共 84 张。大王×2、小王×2、普通牌 80 张
 - **总分**：240 分。分牌：5=5分，10/K/王牌=10分
-- **阶段流程**：发牌 → 喊牌（拿到10可喊副主花色，先拿先喊——发牌中拿到10即暂停发牌：AI 拟人延迟 1.5~2.5s 喊牌、人类弹出面板+15s 倒计时，超时自动放弃恢复发牌）→ 反牌（10对/王牌对反牌）→ 出牌（同步制，四人各出一手，胜者得分+领出）→ 结算
+- **阶段流程**：发牌 → 喊牌（拿到10可喊副主花色，先拿先喊——发牌中人类拿到10即弹喊牌面板、不阻塞发牌、新花色自动新增选项；AI 拟人延迟 1.5~2.5s 喊牌；有人喊牌后发牌加速 65ms→30ms/张；发牌结束后无人喊则 15s（人类有10）/8s（无人有10）倒计时后打正主）→ 反牌（10对/王牌对反牌）→ 出牌（同步制，四人各出一手，胜者得分+领出）→ 结算
 - **结束条件**：任意玩家手牌打空即结束本局（原版规则），余牌分值不计入
 - **牌型**：单张、对子、连队（同花色或全主牌内的连续对子，跨花色不成连队）。主牌 > 副主花色 > 其他花色；副主模式下 副主10 > 其他10、副主2 > 其他2
-- **跟牌约束**：须跟同花色同牌型；无同花色可出主牌压或垫牌——主牌不视为垫牌，可自由出（含分值主牌）；垫牌时有非分值牌不能垫分值牌（以「可用非分值牌数量 ≥ 所垫分值牌数量」判断，避免无解死锁）；跟同花色（含主牌）时，若压不过当前最大且存在可替换的非分值出法，不能主动出分值牌——单张看非分值单张、成型对子/连队看非分值对子/连队、散出看未出的非分值散张（被迫带出的对子不受限）；同花色对子数不超过连队对数时须全出（允许散出）；同花色不足张数时须出完全部同花色再补齐；手牌不足本轮要求张数时必须全出
+- **跟牌约束**：须跟同花色同牌型；无同花色可出主牌压或垫牌——主牌不视为垫牌，可自由出（含分值主牌）；垫牌时有非分值牌不能垫分值牌（以「可用非分值牌数量 ≥ 所垫分值牌数量」判断，避免无解死锁）；跟同花色（含主牌）时，若压不过当前最大且存在可替换的非分值出法，不能主动出分值牌——单张看非分值单张、成型对子/连队看非分值对子/连队、散出看未出的非分值散张（被迫带出的对子不受限）；对子多于连队要求时：能凑出连队则必须按连队出，凑不出连队则允许任选散出（防死锁，散出仍受反分值垫牌约束）；同花色对子数不超过连队对数时须全出（允许散出）；同花色不足张数时须出完全部同花色再补齐；手牌不足本轮要求张数时必须全出
 - **AI 策略**：喊牌/反牌用规则（有10必喊、能反必反），出牌用蒙特卡洛推演（见「AI 系统」节）
 
 ## 数据流架构

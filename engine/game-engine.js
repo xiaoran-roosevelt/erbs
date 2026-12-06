@@ -176,6 +176,7 @@ class GameEngine extends EventEmitter {
    * 当前座位放弃反牌
    */
   reversePass(seat) {
+    this.emit('reverse-pass', { seat });
     this._advanceReverse();
   }
 

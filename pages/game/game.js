@@ -7,7 +7,7 @@
 const { GameEngine } = require('../../engine/game-engine');
 const ai = require('../../engine/ai-player');
 // 注意：小程序模块系统不支持目录 require（无 Node 的 index.js 解析），必须写全路径
-const { buildHints, revBeats, findPairs, totalScore, PNAME } = require('../../core/index.js');
+const { buildHints, revBeats, findPairs, totalScore, PNAME, cardLabel } = require('../../core/index.js');
 const Audio = require('../../utils/audio');
 
 const SEAT_POS = { 0: 'rp-bottom', 1: 'rp-right', 2: 'rp-top', 3: 'rp-left' };
@@ -93,6 +93,11 @@ Page({
   timers: {},
   toastId: 0,
   reviewApi: '',
+  logApi: '',
+  trace: null,
+  _traceT0: {},
+  _roundStartTs: 0,
+  _trickNo: 0,
   _lastBlockedTap: 0,
 
   // ══════════════════════════════════════════
@@ -102,6 +107,14 @@ Page({
   onLoad: function () {
     Audio.initMuted();
     try { this.reviewApi = wx.getStorageSync('erbs_review_api') || ''; } catch (e) {}
+    try { this.logApi = wx.getStorageSync('erbs_log_api') || ''; } catch (e) {}
+    // 补传上次未成功上传的日志
+    if (this.logApi) {
+      try {
+        var pending = wx.getStorageSync('erbs_log_pending') || [];
+        if (pending && pending.length) this._uploadPending(pending);
+      } catch (e) {}
+    }
     this.setData({ muted: Audio.getMuted() });
     this.engine = new GameEngine({ highScoreSeat: 0 });
     this._bindEngine();
@@ -119,10 +132,8 @@ Page({
   },
 
   onShow: function () {
-    // 面板打开时（发牌中喊牌面板）不自动恢复，等玩家决策；
-    // AI 拟人延迟定时器若被 onHide 清理，则直接续发
-    if (this.engine && this.engine.phase === 'deal' && !this.timers[T_DEAL] &&
-        !this.timers[T_SHOUT] && !this.data.showShoutPanel && !this.data.showCountdown) {
+    // 面板不阻塞发牌；仅当发牌链与 AI 拟人延迟定时器都缺失时续发
+    if (this.engine && this.engine.phase === 'deal' && !this.timers[T_DEAL] && !this.timers[T_SHOUT]) {
       console.log('[onShow] 恢复发牌, dealIdx=' + this.engine.G.dealIdx);
       this._dealPaused = false;
       this._dealLoop();
@@ -176,6 +187,9 @@ Page({
     var self = this;
 
     engine.on('round-start', function (ev) {
+      self._trickNo = 0;
+      self._traceT0 = {};
+      self._traceInit();
       self.setData({
         phase: 'deal',
         roundNum: ev.round,
@@ -204,16 +218,19 @@ Page({
     });
 
     engine.on('deal-card', function (ev) {
+      self._tracePush('deal', { seat: ev.seat, card: cardLabel(ev.card) });
       self._onDealCard(ev);
     });
 
     engine.on('deal-done', function (ev) {
+      self._tracePush('deal-done', { hands: self._traceHands() });
       self._syncAllHands();
       if (ev.shouter < 0) self._startShoutCountdown();
     });
 
     engine.on('shout', function (ev) {
       var G = engine.G;
+      self._tracePush('shout', { seat: ev.seat, suit: ev.suit });
       self.setData({ subSuitDisplay: ev.suit, subSuitGold: true, showShoutPanel: false, showCountdown: false });
       self._clearTimer(T_CD);
       self._showRolePill(ev.seat, '喊牌', 'rp-shout');
@@ -223,11 +240,13 @@ Page({
     });
 
     engine.on('shout-phase-done', function () {
+      self._tracePush('shout-done', { sub: null });
       self.toast('打正主！', 1800, 'tgold');
       Audio.SFX.shout();
     });
 
     engine.on('reverse-turn', function (ev) {
+      self._tracePush('rev-turn', { seat: ev.seat, isShouter: ev.isShouter });
       if (ev.seat === 0) {
         self._showRevPanel();
       } else {
@@ -238,18 +257,24 @@ Page({
 
     engine.on('reverse', function (ev) {
       var G = engine.G;
+      self._tracePush('rev', { seat: ev.seat, key: ev.key, isJoker: ev.isJoker });
       self.setData({
         subSuitDisplay: ev.isJoker ? '正主' : ev.key,
         subSuitGold: !ev.isJoker,
       });
       self._syncAllHands();
       self._showRolePill(ev.seat, '反牌', 'rp-rev');
-      self.toast(ev.isJoker ? PNAME[ev.seat] + ' 打正主！' : PNAME[ev.seat] + ' 反了' + ev.key + '10！', 1800, 'tgold');
+      self.toast(ev.isJoker ? PNAME[ev.seat] + ' 王对反牌，反牌结束！' : PNAME[ev.seat] + ' 反了' + ev.key + '10！', 1800, 'tgold');
       Audio.SFX.shout();
+    });
+
+    engine.on('reverse-pass', function (ev) {
+      self._tracePush('rev-pass', { seat: ev.seat });
     });
 
     engine.on('reverse-done', function (ev) {
       var G = engine.G;
+      self._tracePush('rev-done', { sub: ev.sub, revWinner: ev.revWinner });
       self.setData({
         showRevPanel: false,
         statusText: ev.sub ? '副主：' + ev.sub + ' · ' + PNAME[ev.revWinner] + ' 首出'
@@ -260,6 +285,8 @@ Page({
 
     engine.on('trick-begin', function (ev) {
       var G = engine.G;
+      self._trickNo++;
+      self._tracePush('trick-begin', { leader: ev.leader, no: self._trickNo });
       self.setData({
         subPlays: [],
         subWinner: -1,
@@ -276,6 +303,8 @@ Page({
     });
 
     engine.on('turn', function (ev) {
+      self._traceT0[ev.seat] = Date.now();
+      self._tracePush('turn', { seat: ev.seat, isLeader: ev.isLeader, trick: self._trickNo });
       self._setActiveDot(ev.seat);
       if (ev.seat === 0) {
         self._humanPlayTurn(ev.isLeader);
@@ -291,6 +320,12 @@ Page({
 
     engine.on('play', function (ev) {
       Audio.SFX.play();
+      self._tracePush('play', {
+        seat: ev.seat,
+        cards: ev.cards.map(cardLabel),
+        ms: Date.now() - (self._traceT0[ev.seat] || Date.now()),
+        trick: self._trickNo,
+      });
       self._updateHandDisplay(ev.seat);
       self._showSubPlay(ev.seat, ev.cards);
       if (ev.seat === 0) {
@@ -302,6 +337,7 @@ Page({
     });
 
     engine.on('trick-end', function (ev) {
+      self._tracePush('trick-end', { winner: ev.winner, gained: ev.gained, hands: self._traceHands() });
       if (ev.gained > 0) Audio.SFX.score();
       self._updateScoreUI();
       self.setData({ subWinner: ev.winner });
@@ -313,6 +349,15 @@ Page({
     engine.on('round-end', function (ev) {
       self._clearTimer(T_AI);
       self._clearTimer(T_TRICK);
+      self._tracePush('end', { scores: ev.scores, deltas: ev.deltas, highSeat: ev.highSeat });
+      if (self.trace) {
+        var G = engine.G;
+        self.trace.sub = G.sub;
+        self.trace.shouter = G.shouter;
+        self.trace.revWinner = G.revWinner;
+        self.trace.finalHands = self._traceHands();
+        self._flushTrace();
+      }
       self.setData({ phase: 'end', canSelectCards: false, showActionBar: false, selectedCount: 0 });
       for (var i = 0; i < 4; i++) self.cumScores[i] += ev.deltas[i];
       self._showEndScreen(ev);
@@ -344,16 +389,23 @@ Page({
       delete this.timers[T_DEAL];
       return;
     }
-    // 喊牌面板/拟人延迟暂停中：由恢复入口（humanShout/humanPassShout/T_SHOUT 回调）继续
+    // AI 拟人延迟暂停中：由 T_SHOUT 回调继续
     if (this._dealPaused) return;
     var self = this;
-    this.timers[T_DEAL] = setTimeout(function () { self._dealLoop(); }, 65);
+    this.timers[T_DEAL] = setTimeout(function () { self._dealLoop(); }, self._dealDelay());
+  },
+
+  /**
+   * 发牌节奏：有人喊牌后加快（65ms → 30ms/张）
+   */
+  _dealDelay: function () {
+    return this.engine.G.shouter >= 0 ? 30 : 65;
   },
 
   /**
    * 发到一张牌：更新手牌展示。
-   * 先拿先喊：AI 与人类拿到 10 都会暂停发牌给喊牌机会；
-   * AI 拟人延迟 1.5~2.5s 后喊牌，人类弹出喊牌面板 + 倒计时（超时自动放弃）。
+   * 先拿先喊：AI 拿到 10 拟人延迟 1.5~2.5s 后喊牌（期间暂停发牌）；
+   * 人类拿到 10 只弹/更新喊牌面板（不阻塞发牌，新花色自动新增选项）。
    */
   _onDealCard: function (ev) {
     var engine = this.engine;
@@ -363,13 +415,8 @@ Page({
 
     if (G.shouter < 0 && !ev.card.joker && ev.card.rank === '10') {
       if (ev.seat === 0) {
-        // 人类拿到 10：暂停发牌，弹出喊牌面板（最后一张不暂停，交给 deal-done 倒计时）
-        if (G.dealIdx < 84) {
-          this._clearTimer(T_DEAL);
-          this._dealPaused = true;
-          this._refreshShoutPanel();
-          this._startDealPauseCountdown();
-        }
+        // 人类拿到 10：弹出/更新喊牌面板（不阻塞发牌）
+        this._refreshShoutPanel();
       } else {
         var want = ai.pickShout(G.hands[ev.seat]);
         if (want === ev.card.suit) {
@@ -423,31 +470,6 @@ Page({
     tick();
   },
 
-  /**
-   * 发牌中人类拿到 10：暂停发牌 + 倒计时，超时自动放弃并恢复发牌
-   */
-  _startDealPauseCountdown: function () {
-    var t = 15;
-    var self = this;
-    var tick = function () {
-      if (self.engine.G.shouter >= 0) { self.setData({ showCountdown: false }); return; }
-      if (t <= 0) {
-        // 超时未喊：放弃本次机会，恢复发牌
-        self.setData({ showCountdown: false, showShoutPanel: false });
-        delete self.timers[T_CD];
-        if (self.engine.G.dealIdx < 84) {
-          self._dealPaused = false;
-          self._dealLoop();
-        }
-        return;
-      }
-      self.setData({ showCountdown: true, countdownText: '你拿到 10，可喊副主 · 剩 ' + t + 's' });
-      t--;
-      self.timers[T_CD] = setTimeout(tick, 1000);
-    };
-    tick();
-  },
-
   _refreshShoutPanel: function () {
     var myTens = this.engine.G.hands[0].filter(function (c) { return !c.joker && c.rank === '10'; });
     if (!myTens.length) return;
@@ -468,22 +490,15 @@ Page({
     this.engine.shout(0, suit);
     this._clearTimer(T_CD);
     this.setData({ showShoutPanel: false, showCountdown: false });
-    // 发牌中喊牌：恢复发牌链
-    if (this.engine.G.phase === 'deal' && this.engine.G.dealIdx < 84) {
-      this._dealPaused = false;
-      this._dealLoop();
-    }
   },
 
   humanPassShout: function () {
     if (this.engine.G.shouter >= 0) return;
+    this._tracePush('shout-pass', { seat: 0, duringDeal: this.engine.G.phase === 'deal' });
     this.setData({ showShoutPanel: false, showCountdown: false });
     this._clearTimer(T_CD);
-    if (this.engine.G.phase === 'deal' && this.engine.G.dealIdx < 84) {
-      // 发牌中放弃喊牌：恢复发牌
-      this._dealPaused = false;
-      this._dealLoop();
-    } else {
+    // 发牌中放弃：仅关闭面板，发牌继续（再拿到新 10 会再次弹面板）
+    if (this.engine.G.phase !== 'deal') {
       this.engine.finishShoutPhase();
     }
   },
@@ -554,6 +569,7 @@ Page({
     var t0 = Date.now();
     var play = ai.choosePlay(G.hands[seat], G, isLeader, seat);
     var ms = Date.now() - t0;
+    this._tracePush('think', { seat: seat, ms: ms, trick: this._trickNo });
     if (ms > 300) console.log('[AI] 推演耗时 ' + ms + 'ms seat=' + seat);
     var res = this.engine.play(seat, play);
     if (!res.ok) {
@@ -583,8 +599,11 @@ Page({
     var uid = typeof rawUid === 'number' ? rawUid : Number(rawUid);
     if (!Number.isFinite(uid)) return;
 
-    var exists = G.hands[0].some(function (c) { return c.uid === uid; });
-    if (!exists) return;
+    var card = null;
+    for (var j = 0; j < G.hands[0].length; j++) {
+      if (G.hands[0][j].uid === uid) { card = G.hands[0][j]; break; }
+    }
+    if (!card) return;
 
     Audio.SFX.pick();
     this.hintList = [];
@@ -592,6 +611,7 @@ Page({
     var i = this.sel.indexOf(uid);
     if (i >= 0) this.sel.splice(i, 1);
     else this.sel.push(uid);
+    this._tracePush('sel', { card: cardLabel(card), on: i < 0, trick: this._trickNo });
     this._syncMyHand();
   },
 
@@ -605,6 +625,7 @@ Page({
 
     var res = this.engine.play(0, cards);
     if (!res.ok) {
+      this._tracePush('reject', { cards: cards.map(cardLabel), err: res.err, trick: this._trickNo });
       this.toast(res.err, 'tred');
       this._shakeHand();
       return;
@@ -621,6 +642,7 @@ Page({
       if (!this.hintList.length) { this.toast('无提示', 'tred'); return; }
     }
     this.sel = this.hintList[this.hintIdx].map(function (c) { return c.uid; });
+    this._tracePush('hint', { cards: this.hintList[this.hintIdx].map(cardLabel), trick: this._trickNo });
     this.hintIdx = (this.hintIdx + 1) % this.hintList.length;
     Audio.SFX.pick();
     this._syncMyHand();
@@ -738,6 +760,74 @@ Page({
       fail: function () {
         self.setData({ reviewLoading: false });
         self.toast('复盘请求失败，请检查服务地址/网络', 'tred');
+      },
+    });
+  },
+
+  setupLog: function () {
+    var self = this;
+    wx.showModal({
+      title: '牌局日志地址',
+      editable: true,
+      placeholderText: 'http://127.0.0.1:8787/log',
+      content: this.logApi || '',
+      success: function (res) {
+        if (res.confirm && res.content && res.content.trim()) {
+          self.logApi = res.content.trim();
+          try { wx.setStorageSync('erbs_log_api', self.logApi); } catch (e) {}
+          self.toast('日志地址已保存', 'tgreen');
+        }
+      },
+    });
+  },
+
+  // ══════════════════════════════════════════
+  //  牌局日志追踪（AI 训练数据 / 问题反馈）
+  // ══════════════════════════════════════════
+
+  _traceInit: function () {
+    this._roundStartTs = Date.now();
+    this.trace = { ver: 1, ts: new Date().toISOString(), round: this.engine.round, events: [] };
+  },
+
+  _tracePush: function (type, data) {
+    if (!this.trace) return;
+    var ev = { t: Date.now() - this._roundStartTs, type: type };
+    for (var k in (data || {})) ev[k] = data[k];
+    this.trace.events.push(ev);
+  },
+
+  _traceHands: function () {
+    return this.engine.G.hands.map(function (h) { return h.map(cardLabel); });
+  },
+
+  /**
+   * 局末落盘 + 上传：本地始终保存最近一局；配置了日志地址则 POST 上传，
+   * 失败进入待传队列（下次启动或下局结束时补传）。
+   */
+  _flushTrace: function () {
+    if (!this.trace || !this.trace.events.length) return;
+    try { wx.setStorageSync('erbs_log_last', this.trace); } catch (e) {}
+    if (!this.logApi) return;
+    var pending = [];
+    try { pending = wx.getStorageSync('erbs_log_pending') || []; } catch (e) {}
+    pending.push(this.trace);
+    if (pending.length > 20) pending = pending.slice(-20);
+    this._uploadPending(pending);
+  },
+
+  _uploadPending: function (pending) {
+    if (!this.logApi || !pending || !pending.length) return;
+    wx.request({
+      url: this.logApi,
+      method: 'POST',
+      data: { traces: pending },
+      timeout: 10000,
+      success: function () {
+        try { wx.setStorageSync('erbs_log_pending', []); } catch (e) {}
+      },
+      fail: function () {
+        try { wx.setStorageSync('erbs_log_pending', pending.slice(-20)); } catch (e) {}
       },
     });
   },

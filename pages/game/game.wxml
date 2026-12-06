@@ -14,6 +14,7 @@
         <button class="btn btn-ghost lrow-btn" bindtap="showRules">规则说明</button>
         <button class="btn btn-ghost lrow-btn" bindtap="toggleMuted">音效：{{muted ? '关' : '开'}}</button>
         <button class="btn btn-ghost lrow-btn" bindtap="setupReview">复盘设置</button>
+        <button class="btn btn-ghost lrow-btn" bindtap="setupLog">日志设置</button>
       </view>
       <view class="sep"></view>
       <view class="lobby-meta">你 vs AI×3 · 84张牌 · 总分240分</view>

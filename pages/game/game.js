@@ -58,6 +58,12 @@ Page({
     endTitleClass: '',
     endSub: '',
     endRows: [],
+    reviewText: '',
+    reviewLoading: false,
+
+    showRules: false,
+    muted: false,
+    handShake: false,
   },
 
   // ━━━ 内部状态 ━━━
@@ -70,10 +76,13 @@ Page({
   dealTimer: null,
   cdTimer: null,
   toastId: 0,
-  _syncPending: false,
-  _syncTimer: null,
+  recap: null,
+  reviewApi: '',
 
   onLoad: function () {
+    Audio.initMuted();
+    try { this.reviewApi = wx.getStorageSync('erbs_review_api') || ''; } catch (e) {}
+    this.setData({ muted: Audio.getMuted() });
     this.G = this._makeG();
     this._detectOrientation();
   },
@@ -81,7 +90,6 @@ Page({
   onHide: function () {
     // 不清除发牌计时器，避免打断发牌链
     if (this.cdTimer) { clearTimeout(this.cdTimer); this.cdTimer = null; }
-    if (this._syncTimer) { clearTimeout(this._syncTimer); this._syncTimer = null; }
   },
 
   onShow: function () {
@@ -104,12 +112,12 @@ Page({
 
   onUnload: function () {
     this._clearTimers();
+    Audio.disposePool();
   },
 
   _clearTimers: function () {
     if (this.dealTimer) { clearTimeout(this.dealTimer); this.dealTimer = null; }
     if (this.cdTimer) { clearTimeout(this.cdTimer); this.cdTimer = null; }
-    if (this._syncTimer) { clearTimeout(this._syncTimer); this._syncTimer = null; }
   },
 
   _makeG: function () {
@@ -171,6 +179,7 @@ Page({
     });
 
     this.sel = []; this.hintList = []; this.hintIdx = 0;
+    this.recap = { round: this.roundNum, events: [] };
 
     this.setData({
       phase: 'deal',
@@ -191,6 +200,8 @@ Page({
       subWinner: -1,
       toasts: [],
       showEndScreen: false,
+      reviewText: '',
+      reviewLoading: false,
     });
 
     this.doDeals();
@@ -212,7 +223,8 @@ Page({
       G.hands[seat].push(card);
 
       this._addCardToHand(seat, card);
-      Audio.SFX.deal();
+      // 发牌音效降频：每 2 张播一次，避免密集噪音
+      if (G.dealIdx % 2 === 0) Audio.SFX.deal();
 
       // AI 喊牌检查
       if (G.shouter < 0 && seat !== 0 && !card.joker && card.rank === '10') {
@@ -222,28 +234,25 @@ Page({
           var s = seat, su = wantSuit;
           this.dealTimer = setTimeout(function () {
             if (self.G.shouter < 0) self._applyShout(s, su);
-            self.dealTimer = setTimeout(function () { self.doDeals(); }, 90);
+            self.dealTimer = setTimeout(function () { self.doDeals(); }, 65);
           }, 300 + Math.random() * 600);
           return;
         }
       }
-
-      // 人类拿到10
-      if (seat === 0 && !card.joker && card.rank === '10') {
-        this._refreshShoutPanel();
-      }
+      // 人类拿到 10 不再立即弹面板：喊牌决策统一在发牌完成后进行
     } catch (e) {
       console.error('[doDeals] 发牌出错:', e);
     }
 
     var self = this;
-    this.dealTimer = setTimeout(function () { self.doDeals(); }, 90);
+    this.dealTimer = setTimeout(function () { self.doDeals(); }, 65);
   },
 
   onDealDone: function () {
     this.setData({ showShoutPanel: false });
     for (var i = 0; i < 4; i++) this.G.hands[i] = GLogic.sortHand(this.G.hands[i], this.G.sub);
     this._syncAllHands();
+    if (this.recap) this.recap.myHand = this.G.hands[0].map(this._cardKey);
     if (this.G.shouter >= 0) this.enterReverse();
     else this.startNoShoutCountdown();
   },
@@ -270,6 +279,7 @@ Page({
     this.toast(who + ' 喊了 ' + suit + ' 副主！', 2200, 'tgold');
     Audio.SFX.shout();
     this._showRolePill(seat, '喊牌', 'rp-shout');
+    if (this.recap) this.recap.events.push(['shout', who, suit]);
   },
 
   _refreshShoutPanel: function () {
@@ -293,6 +303,12 @@ Page({
     this._clearTimers();
     this.setData({ showCountdown: false });
     this._applyShout(0, suit);
+    if (this.G.phase === 'deal') {
+      // 防御：面板正常只在发牌完成后显示；若发牌中触发了喊牌，恢复发牌链
+      var self = this;
+      this.dealTimer = setTimeout(function () { self.doDeals(); }, 65);
+      return;
+    }
     if (this.G.phase === 'countdown') {
       this.G.phase = 'reverse';
       for (var i = 0; i < 4; i++) this.G.hands[i] = GLogic.sortHand(this.G.hands[i], this.G.sub);
@@ -307,9 +323,11 @@ Page({
 
   startNoShoutCountdown: function () {
     this.G.phase = 'countdown';
-    var t = 5;
-    var fs = this.G.firstSeat;
     this._refreshShoutPanel();
+    var hasTens = this.G.hands[0].some(function (c) { return !c.joker && c.rank === '10'; });
+    // 人类有 10 可喊时给足决策时间（15s），否则 8s 展示后打正主
+    var t = hasTens ? 15 : 8;
+    var fs = this.G.firstSeat;
     var self = this;
     var tick = function () {
       if (self.G.shouter >= 0) return;
@@ -321,7 +339,9 @@ Page({
       }
       self.setData({
         showCountdown: true,
-        countdownText: '无人喊牌 → 打正主，' + GLogic.PNAME[fs] + ' 首出 · ' + t + 's',
+        countdownText: hasTens
+          ? '不喊将打正主 · 剩 ' + t + 's'
+          : '无人喊牌 → 打正主，' + GLogic.PNAME[fs] + ' 首出 · ' + t + 's',
         statusText: '无人喊牌——打正主，' + GLogic.PNAME[fs] + ' 首出'
       });
       t--;
@@ -385,6 +405,7 @@ Page({
     this.toast(isZ ? GLogic.PNAME[seat] + ' 打正主！' : GLogic.PNAME[seat] + ' 反了' + key + '10！', 1800, 'tgold');
     Audio.SFX.shout();
     this._showRolePill(seat, '反牌', 'rp-rev');
+    if (this.recap) this.recap.events.push(['reverse', GLogic.PNAME[seat], isZ ? (key === 'bigjoker' ? '大王对' : '小王对') : key + '10对']);
   },
 
   _showRevPanel: function () {
@@ -488,7 +509,11 @@ Page({
       G.mustLeadPair = null;
     }
 
-    var play = GLogic.aiChoosePlay(G.hands[seat], G.roundCat, G.roundType, G.sub, isLeader);
+    // 蒙特卡洛推演决策（内部贪心兜底）
+    var t0 = Date.now();
+    var play = GLogic.mcChoosePlay(G.hands[seat], G, isLeader, seat);
+    var mcMs = Date.now() - t0;
+    if (mcMs > 300) console.log('[AI] 推演耗时 ' + mcMs + 'ms seat=' + seat);
     var n = G.roundType ? G.roundType.len * (G.roundType.type === 'single' ? 1 : 2) : null;
 
     var final = play || [];
@@ -532,9 +557,14 @@ Page({
     var catScore = function (cat) { return cat === 'main' ? 2 : cat === G.roundCat ? 1 : 0; };
 
     if (isLeader) {
-      G.roundCat = GLogic.cardCat(cards[0], G.sub);
       var pt = GLogic.getPlayType(cards, G.sub);
-      if (pt.type === 'fill') return;
+      if (pt.type === 'fill') {
+        // 防御：校验层已拦截，理论上不可达；降级为单张避免死锁
+        console.error('[commitPlay] 领出非法牌型，降级为单张', cards);
+        cards = [cards[0]];
+        pt = GLogic.getPlayType(cards, G.sub);
+      }
+      G.roundCat = GLogic.cardCat(cards[0], G.sub);
       G.roundType = pt;
       G.roundBestRank = pt.rank;
       G.roundBestCatScore = catScore(pt.cat);
@@ -557,6 +587,7 @@ Page({
     G.hands[seat] = G.hands[seat].filter(function (c) { return !uidSet[c.uid]; });
     this._updateHandDisplay(seat);
     this._showSubPlay(seat, cards);
+    if (this.recap) this.recap.events.push(['play', GLogic.PNAME[seat], cards.map(this._cardKey)]);
 
     G.turnIdx++;
     var self = this;
@@ -586,6 +617,7 @@ Page({
     var gained = 0;
     for (var j = 0; j < seats.length; j++) gained += GLogic.totalScore(G.subPlays[seats[j]].cards);
     if (gained > 0) { G.scores[winnerSeat] += gained; Audio.SFX.score(); }
+    if (this.recap) this.recap.events.push(['trick', GLogic.PNAME[winnerSeat], gained]);
     this._updateScoreUI();
     this.setData({ subWinner: winnerSeat });
 
@@ -628,6 +660,7 @@ Page({
     var high = G.scores[0], highSeat = 0;
     for (var i = 1; i < 4; i++) if (G.scores[i] > high) { high = G.scores[i]; highSeat = i; }
     G.highScore = highSeat;
+    if (this.recap) this.recap.events.push(['end', G.scores.slice()]);
 
     var deltas = G.scores.map(function (s) { return s - 60; });
     for (var i = 0; i < 4; i++) this.cumScores[i] += deltas[i];
@@ -672,8 +705,74 @@ Page({
   },
 
   backLobby: function () {
-    this.setData({ phase: 'lobby', showEndScreen: false });
+    this.setData({ phase: 'lobby', showEndScreen: false, reviewText: '' });
     this._clearTimers();
+  },
+
+  // ══════════════════════════════════════════
+  //  大厅设置与规则
+  // ══════════════════════════════════════════
+
+  showRules: function () {
+    this.setData({ showRules: true });
+  },
+
+  hideRules: function () {
+    this.setData({ showRules: false });
+  },
+
+  toggleMuted: function () {
+    var m = !Audio.getMuted();
+    Audio.setMuted(m);
+    this.setData({ muted: m });
+    if (!m) Audio.SFX.pick();
+  },
+
+  setupReview: function () {
+    var self = this;
+    wx.showModal({
+      title: '复盘服务地址',
+      editable: true,
+      placeholderText: 'https://your-api.example.com/review',
+      content: this.reviewApi || '',
+      success: function (res) {
+        if (res.confirm && res.content && res.content.trim()) {
+          self.reviewApi = res.content.trim();
+          try { wx.setStorageSync('erbs_review_api', self.reviewApi); } catch (e) {}
+          self.toast('复盘地址已保存', 'tgreen');
+        }
+      }
+    });
+  },
+
+  // ══════════════════════════════════════════
+  //  AI 复盘（需配置云端服务）
+  // ══════════════════════════════════════════
+
+  doReview: function () {
+    if (!this.reviewApi) {
+      this.toast('未配置复盘服务，正在打开设置', 'tred');
+      this.setupReview();
+      return;
+    }
+    if (this.reviewLoading || !this.recap) return;
+    this.setData({ reviewLoading: true });
+    var self = this;
+    wx.request({
+      url: this.reviewApi,
+      method: 'POST',
+      data: { recap: this.recap, rules: 'erbs' },
+      timeout: 60000,
+      success: function (res) {
+        var d = res.data || {};
+        var text = d.text || d.review || '复盘服务返回异常';
+        self.setData({ reviewLoading: false, reviewText: text });
+      },
+      fail: function () {
+        self.setData({ reviewLoading: false });
+        self.toast('复盘请求失败，请检查服务地址/网络', 'tred');
+      }
+    });
   },
 
   // ══════════════════════════════════════════
@@ -814,6 +913,14 @@ Page({
 
   _shakeHand: function () {
     wx.vibrateShort && wx.vibrateShort({ type: 'light' });
+    var self = this;
+    this.setData({ handShake: true });
+    setTimeout(function () { self.setData({ handShake: false }); }, 320);
+  },
+
+  _cardKey: function (c) {
+    if (c.joker) return c.jokerType === 'big' ? '大王' : '小王';
+    return c.suit + c.rank;
   },
 
   _fmtDelta: function (v) {

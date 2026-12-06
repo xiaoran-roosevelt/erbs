@@ -152,18 +152,60 @@ function initSounds() {
   }
 }
 
+// ━━━ 音频实例池（避免每次新建 InnerAudioContext） ━━━
+
+var POOL = [];
+var POOL_SIZE = 4;
+var muted = false;
+
+function initMuted() {
+  try { muted = !!wx.getStorageSync('erbs_muted'); } catch (e) {}
+}
+
+function setMuted(m) {
+  muted = !!m;
+  try { wx.setStorageSync('erbs_muted', muted); } catch (e) {}
+}
+
+function getMuted() { return muted; }
+
+function getCtx() {
+  for (var i = 0; i < POOL.length; i++) {
+    if (!POOL[i]._busy) return POOL[i];
+  }
+  if (POOL.length < POOL_SIZE) {
+    var c = wx.createInnerAudioContext();
+    c._busy = false;
+    c.onEnded(function () { c._busy = false; });
+    c.onStop(function () { c._busy = false; });
+    c.onError(function () { c._busy = false; });
+    POOL.push(c);
+    return c;
+  }
+  return POOL[0]; // 全忙时复用第一个（会打断最早的声音）
+}
+
+function disposePool() {
+  for (var i = 0; i < POOL.length; i++) {
+    try { POOL[i].destroy(); } catch (e) {}
+  }
+  POOL = [];
+}
+
 function playSfx(name) {
-  if (typeof wx === 'undefined') return;
+  if (typeof wx === 'undefined' || muted) return;
   try {
     initSounds();
     if (SFX_URIS._empty) return;
     var uri = SFX_URIS[name];
     if (!uri) return;
-    var ctx = wx.createInnerAudioContext();
+    var ctx = getCtx();
+    ctx._busy = true;
+    try { ctx.stop(); } catch (e) {}
     ctx.src = uri;
-    ctx.autoplay = true;
-    ctx.onEnded(function () { ctx.destroy(); });
-    ctx.onError(function () { ctx.destroy(); });
+    ctx.play();
+    // 兜底释放（防止 onEnded 偶发不触发导致池饥饿）
+    setTimeout(function () { ctx._busy = false; }, 800);
   } catch (e) {
     console.error('[audio] 播放音效失败:', name, e);
   }
@@ -179,4 +221,8 @@ var SFX = {
   lose: function () { playSfx('lose'); },
 };
 
-module.exports = { initSounds: initSounds, playSfx: playSfx, SFX: SFX };
+module.exports = {
+  initSounds: initSounds, playSfx: playSfx, SFX: SFX,
+  initMuted: initMuted, setMuted: setMuted, getMuted: getMuted,
+  disposePool: disposePool,
+};

@@ -1,0 +1,7 @@
+{
+  "name": "llm-review",
+  "version": "1.0.0",
+  "description": "二百四 — LLM 复盘点评云函数（OpenAI 兼容接口代理）",
+  "main": "index.js",
+  "dependencies": {}
+}

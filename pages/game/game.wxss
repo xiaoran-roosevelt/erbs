@@ -328,7 +328,7 @@
 .rp-bottom { grid-column: 1/3; grid-row: 3; }
 
 .rplay-pile { display: flex; justify-content: center; }
-.rplay-pile .card { margin-left: -14rpx; }
+.rplay-pile .card { margin-left: -28rpx; }
 .rplay-pile .card:first-child { margin-left: 0; }
 .rplay-meta { font-size: 18rpx; color: var(--t2); }
 
@@ -361,6 +361,13 @@
   animation: fadeSlideIn .22s cubic-bezier(.34,1.4,.64,1);
 }
 .shout-lbl { font-size: 20rpx; color: var(--gold); text-align: center; font-weight: 600; }
+.shout-cd {
+  font-size: 19rpx; color: var(--t2); text-align: center;
+  background: rgba(212, 168, 67, .08);
+  border: 1px solid rgba(212, 168, 67, .22);
+  border-radius: 18rpx; padding: 4rpx 16rpx;
+}
+.shout-cd:empty { display: none; }
 #shout-btns { display: flex; gap: 10rpx; flex-wrap: wrap; justify-content: center; }
 
 @keyframes fadeSlideIn {
@@ -435,7 +442,7 @@
 /* ══════════════════════════════════════════
    结算界面
    ══════════════════════════════════════════ */
-#endlay {
+#endlay, #rules-lay {
   position: fixed; inset: 0; z-index: 300;
   background: rgba(4, 6, 12, .88);
   display: flex; align-items: center; justify-content: center;
@@ -471,21 +478,58 @@
 .etitle.lose { color: var(--red); }
 .etitle.tie  { color: var(--blue); }
 
-.stbl { width: 100%; border-collapse: collapse; margin: 24rpx 0; }
-.stbl th {
+.stbl { width: 100%; margin: 24rpx 0; }
+.stbl-head, .stbl-row {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr 1fr;
+  align-items: center;
+}
+.stbl-head {
+  border-bottom: 1px solid var(--b2);
+  padding: 10rpx 0;
+}
+.th {
   font-size: 18rpx; color: var(--t3);
   text-transform: uppercase; letter-spacing: 3rpx;
-  padding: 10rpx; border-bottom: 1px solid var(--b2);
+  text-align: center;
 }
-.stbl td {
-  font-size: 22rpx; padding: 12rpx 8rpx;
+.td {
+  font-size: 22rpx; padding: 12rpx 4rpx;
   border-bottom: 1px solid var(--b1); color: var(--t2);
+  text-align: center;
 }
 .stbl .you { color: var(--t1); font-weight: 800; }
 .pos-color { color: var(--green); }
 .neg-color { color: var(--red); }
 
-.eacts { display: flex; gap: 18rpx; justify-content: center; margin-top: 14rpx; }
+.eacts { display: flex; gap: 18rpx; justify-content: center; margin-top: 14rpx; flex-wrap: wrap; }
+
+/* ── 大厅设置行 ── */
+.lrow { display: flex; gap: 12rpx; margin-top: 18rpx; }
+.lrow-btn { flex: 1; padding: 14rpx 0; font-size: 21rpx; }
+
+/* ── 规则弹窗 ── */
+.rules-box { width: 640rpx; text-align: left; }
+.rules-scroll { height: 480rpx; margin: 16rpx 0; }
+.rs {
+  font-size: 21rpx; color: var(--t2); line-height: 1.65;
+  padding: 10rpx 4rpx; border-bottom: 1px solid var(--b1);
+}
+.rs .rh {
+  display: inline-block; min-width: 64rpx;
+  font-weight: 800; color: var(--gold); margin-right: 8rpx;
+}
+
+/* ── AI 复盘 ── */
+.review-box {
+  margin-top: 16rpx; padding: 16rpx 20rpx;
+  background: rgba(255, 255, 255, .03);
+  border: 1px solid var(--b2); border-radius: 16rpx;
+  text-align: left;
+}
+.review-title { font-size: 21rpx; font-weight: 800; color: var(--gold); margin-bottom: 8rpx; }
+.review-scroll { height: 200rpx; }
+.review-scroll text { font-size: 20rpx; color: var(--t2); line-height: 1.6; white-space: pre-wrap; }
 
 /* ══════════════════════════════════════════
    抖动动画
@@ -567,14 +611,14 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   grid-template-rows: auto auto;
-  gap: 5rpx; width: 310rpx;
+  gap: 8rpx; width: 600rpx;
 }
 .landscape .rp-top    { grid-column: 1; grid-row: 1; }
 .landscape .rp-right  { grid-column: 2; grid-row: 1; }
 .landscape .rp-left   { grid-column: 1; grid-row: 2; }
 .landscape .rp-bottom { grid-column: 2; grid-row: 2; }
-.landscape .rplay { min-height: 50rpx; padding: 2rpx; gap: 2rpx; }
-.landscape .rplay-pile .card { margin-left: -10rpx; }
+.landscape .rplay { min-height: 80rpx; padding: 2rpx; gap: 2rpx; }
+.landscape .rplay-pile .card { margin-left: -26rpx; }
 .landscape .rplay-meta { font-size: 14rpx; }
 .landscape .rplay.win-hl .rplay-pile .card {
   box-shadow: 0 0 0 2rpx var(--gold), 0 4rpx 14rpx rgba(212, 168, 67, .45) !important;
@@ -632,6 +676,11 @@
 .landscape .stbl td { font-size: 20rpx; padding: 9rpx 7rpx; }
 .landscape .eacts { gap: 12rpx; }
 .landscape .eacts .btn { padding: 13rpx 26rpx; font-size: 22rpx; }
+
+.landscape .rules-box { width: 620rpx; padding: 26rpx 36rpx; }
+.landscape .rules-scroll { height: 380rpx; margin: 10rpx 0; }
+.landscape .rs { font-size: 19rpx; padding: 7rpx 4rpx; }
+.landscape .review-scroll { height: 130rpx; }
 
 .landscape .lbox { padding: 34rpx 44rpx; width: 420rpx; }
 .landscape .logo .lt { font-size: 52rpx; }

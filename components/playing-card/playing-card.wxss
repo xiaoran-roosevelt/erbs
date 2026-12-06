@@ -72,6 +72,9 @@
 
 .small .cr { font-size: 10rpx; }
 .small .cs { font-size: 6rpx; }
+.small .cct { font-size: 15rpx; }
+.small .cc { top: 1rpx; left: 2rpx; }
+.small .ccb { bottom: 1rpx; right: 2rpx; }
 
 .cct {
   position: absolute; inset: 0;
@@ -84,9 +87,9 @@
 .jtag { font-size: 10rpx; font-weight: 900; letter-spacing: 1rpx; }
 .small .jtag { font-size: 6rpx; }
 
-/* 发牌动画 */
+/* 入场动画：新牌插入 DOM 时自动播放（列表 diff 保留的节点不会重播） */
 @keyframes dealIn {
   from { opacity: 0; transform: translateY(-40rpx) scale(.85); }
   to { opacity: 1; transform: none; }
 }
-.dealing { animation: dealIn .16s ease-out forwards; }
+.card { animation: dealIn .18s ease-out; }

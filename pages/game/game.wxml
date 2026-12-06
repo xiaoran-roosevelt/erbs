@@ -10,6 +10,11 @@
       </view>
       <view class="sep"></view>
       <button class="btn btn-primary btn-block" bindtap="startGame">开始游戏</button>
+      <view class="lrow">
+        <button class="btn btn-ghost lrow-btn" bindtap="showRules">规则说明</button>
+        <button class="btn btn-ghost lrow-btn" bindtap="toggleMuted">{{muted ? '🔇 音效关' : '🔊 音效开'}}</button>
+        <button class="btn btn-ghost lrow-btn" bindtap="setupReview">复盘设置</button>
+      </view>
       <view class="sep"></view>
       <view style="font-size:18rpx;color:var(--t3);text-align:center">你 vs AI×3 · 84张牌 · 总分240分</view>
     </view>
@@ -85,18 +90,19 @@
               <view class="rplay {{item.pos}} {{subWinner === item.seat ? 'win-hl' : ''}}">
                 <view class="rplay-meta">{{players[item.seat].name}}</view>
                 <view class="rplay-pile">
-                  <playing-card wx:for="{{item.cards}}" wx:for-item="c" wx:key="uid" size="small" orientation="portrait" faceUp="{{true}}" card="{{c}}" />
+                  <playing-card wx:for="{{item.cards}}" wx:for-item="c" wx:key="uid" size="medium" orientation="portrait" faceUp="{{true}}" card="{{c}}" />
                 </view>
               </view>
             </block>
           </view>
           <view id="shout-panel" wx:if="{{showShoutPanel}}">
             <view class="shout-lbl">你有10，可以喊副主</view>
+            <view class="shout-cd" wx:if="{{showCountdown}}">{{countdownText}}</view>
             <view id="shout-btns">
               <button wx:for="{{shoutSuits}}" wx:key="suit" class="btn btn-ghost btn-sm" bindtap="humanShout" data-suit="{{item.suit}}">{{item.suit}} {{item.name}}</button>
             </view>
           </view>
-          <view id="countdown-bar" wx:if="{{showCountdown}}">{{countdownText}}</view>
+          <view id="countdown-bar" wx:if="{{showCountdown && !showShoutPanel}}">{{countdownText}}</view>
           <view id="rev-panel" wx:if="{{showRevPanel}}">
             <text class="fl">反牌：</text>
             <button wx:for="{{revOptions}}" wx:key="key" class="btn {{item.key === 'pass' ? 'btn-red' : 'btn-ghost'}} btn-sm" disabled="{{item.disabled}}" bindtap="humanRev" data-key="{{item.key}}">{{item.label}}</button>
@@ -118,7 +124,7 @@
         </view>
 
         <!-- 手牌滚动 -->
-        <scroll-view id="hand-scroll" scroll-x enhanced show-scrollbar="{{false}}">
+        <scroll-view id="hand-scroll" class="{{handShake ? 'shake' : ''}}" scroll-x enhanced show-scrollbar="{{false}}">
           <view id="hand-bottom">
             <playing-card wx:for="{{myHand}}" wx:key="uid" size="medium" orientation="portrait" faceUp="{{true}}" card="{{item}}" selected="{{item.selected}}" hintHighlight="{{item.hintHighlight}}" bind:tap="onCardTap" data-uid="{{item.uid}}" />
           </view>
@@ -169,11 +175,12 @@
             </view>
             <view id="shout-panel" wx:if="{{showShoutPanel}}">
               <view class="shout-lbl">你有10，可以喊副主（喊后本花色成为主牌）</view>
+              <view class="shout-cd" wx:if="{{showCountdown}}">{{countdownText}}</view>
               <view id="shout-btns">
                 <button wx:for="{{shoutSuits}}" wx:key="suit" class="btn btn-ghost btn-sm" bindtap="humanShout" data-suit="{{item.suit}}">{{item.suit}} {{item.name}}</button>
               </view>
             </view>
-            <view id="countdown-bar" wx:if="{{showCountdown}}">{{countdownText}}</view>
+            <view id="countdown-bar" wx:if="{{showCountdown && !showShoutPanel}}">{{countdownText}}</view>
             <view id="rev-panel" wx:if="{{showRevPanel}}">
               <text class="fl">反牌：</text>
               <button wx:for="{{revOptions}}" wx:key="key" class="btn {{item.key === 'pass' ? 'btn-red' : 'btn-ghost'}} btn-sm" disabled="{{item.disabled}}" bindtap="humanRev" data-key="{{item.key}}">{{item.label}}</button>
@@ -205,13 +212,31 @@
             <button class="btn btn-ghost" bindtap="doHint">提示</button>
             <button class="btn btn-primary" bindtap="doPlay">出牌</button>
           </view>
-          <scroll-view id="hand-scroll" scroll-x enhanced show-scrollbar="{{false}}">
+          <scroll-view id="hand-scroll" class="{{handShake ? 'shake' : ''}}" scroll-x enhanced show-scrollbar="{{false}}">
             <view id="hand-bottom">
               <playing-card wx:for="{{myHand}}" wx:key="uid" size="large" orientation="portrait" faceUp="{{true}}" card="{{item}}" selected="{{item.selected}}" hintHighlight="{{item.hintHighlight}}" bind:tap="onCardTap" data-uid="{{item.uid}}" />
             </view>
           </scroll-view>
         </view>
       </block>
+    </view>
+  </view>
+
+  <!-- ═══════════ 规则弹窗 ═══════════ -->
+  <view id="rules-lay" wx:if="{{showRules}}">
+    <view class="ebox rules-box">
+      <view class="etitle" style="color:var(--gold)">规则说明</view>
+      <scroll-view scroll-y class="rules-scroll">
+        <view class="rs"><text class="rh">牌组</text>两副牌去掉 3/4/6，共 84 张，总分 240 分（5 = 5分，10/K/王牌 = 10分）</view>
+        <view class="rs"><text class="rh">主牌</text>大王 > 小王 > 所有10 > 所有2 > 副主花色牌。拿到 10 可喊该花色为副主（10/2 本来就在主牌中）</view>
+        <view class="rs"><text class="rh">反牌</text>喊牌后按座位顺序，可用 10对（花色更高级）或王对反牌，王对最大；反牌者首出必须带出该对子</view>
+        <view class="rs"><text class="rh">牌型</text>单张、对子（两张完全相同的牌）、连队（2 对及以上连续对子）</view>
+        <view class="rs"><text class="rh">出牌</text>领出定牌型；其余人须跟同花色同牌型，无同花色可出主牌压，或填牌（有非分值牌时不能主动填分值牌）</view>
+        <view class="rs"><text class="rh">胜负</text>每局结束后各人得分减 60 计入累计账，牌打空后结算，累计最高者胜</view>
+      </scroll-view>
+      <view class="eacts">
+        <button class="btn btn-primary" bindtap="hideRules">知道了</button>
+      </view>
     </view>
   </view>
 
@@ -226,20 +251,28 @@
       <view class="eemoji">{{endEmoji}}</view>
       <view class="etitle {{endTitleClass}}">{{endTitle}}</view>
       <view style="font-size:20rpx;color:var(--t2);margin-top:6rpx">{{endSub}}</view>
-      <table class="stbl">
-        <thead><tr><th>玩家</th><th>得分</th><th>本局±</th><th>累计</th></tr></thead>
-        <tbody>
-          <tr wx:for="{{endRows}}" wx:key="seat">
-            <td class="{{item.isYou ? 'you' : ''}}">{{item.name}}</td>
-            <td>{{item.score}}</td>
-            <td class="{{item.delta > 0 ? 'pos-color' : item.delta < 0 ? 'neg-color' : ''}}">{{item.deltaText}}</td>
-            <td class="{{item.cum > 0 ? 'pos-color' : item.cum < 0 ? 'neg-color' : ''}}">{{item.cumText}}</td>
-          </tr>
-        </tbody>
-      </table>
+      <view class="stbl">
+        <view class="stbl-head">
+          <text class="th">玩家</text>
+          <text class="th">得分</text>
+          <text class="th">本局±</text>
+          <text class="th">累计</text>
+        </view>
+        <view class="stbl-row" wx:for="{{endRows}}" wx:key="seat">
+          <text class="td {{item.isYou ? 'you' : ''}}">{{item.name}}</text>
+          <text class="td">{{item.score}}</text>
+          <text class="td {{item.delta > 0 ? 'pos-color' : item.delta < 0 ? 'neg-color' : ''}}">{{item.deltaText}}</text>
+          <text class="td {{item.cum > 0 ? 'pos-color' : item.cum < 0 ? 'neg-color' : ''}}">{{item.cumText}}</text>
+        </view>
+      </view>
       <view class="eacts">
         <button class="btn btn-gold" bindtap="nextRound">再来一局</button>
         <button class="btn btn-ghost" bindtap="backLobby">返回大厅</button>
+        <button class="btn btn-ghost" bindtap="doReview" wx:if="{{!reviewText}}">{{reviewLoading ? '复盘分析中...' : 'AI 复盘'}}</button>
+      </view>
+      <view class="review-box" wx:if="{{reviewText}}">
+        <view class="review-title">🤖 AI 复盘点评</view>
+        <scroll-view scroll-y class="review-scroll"><text>{{reviewText}}</text></scroll-view>
       </view>
     </view>
   </view>

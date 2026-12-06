@@ -4,7 +4,7 @@
  */
 
 const { cardScore, cardCat, cardRank, REV_ORDER } = require('./card');
-const { findPairs, findAllSeqs, getPlayType, pickFillN, padToNWithSame, dedupPlays } = require('./hand');
+const { findPairs, findAllSeqs, getPlayType, pickFillN, padToNWithSame, chooseK, dedupPlays } = require('./hand');
 
 /**
  * 反牌等级比较：key 是否高于 cur
@@ -117,8 +117,12 @@ function validatePlay(cards, G, seat, isLeader) {
     const allPairsInHand = findPairs(sameSuitInHand);
 
     if (allPairsInHand.length > rt.len) {
-      if (t.type !== 'pair' || t.len !== rt.len)
-        return `有${allPairsInHand.length}对同花色牌，必须出其中${rt.len}对`;
+      // 对子多于要求：能凑出连队时必须按连队出；凑不出连队时允许任选散出（防死锁）
+      const seqsHere = findAllSeqs(sameSuitInHand, rt.len, G.sub);
+      if (seqsHere.length > 0) {
+        if (t.type !== 'pair' || t.len !== rt.len)
+          return `有${allPairsInHand.length}对同花色牌，必须出其中${rt.len}对`;
+      }
     } else if (allPairsInHand.length > 0) {
       const missingPair = allPairsInHand.some(p => !p.every(c => cards.find(x => x.uid === c.uid)));
       if (missingPair) return '同花色对子不足，需将所有同花色对子全部出完';
@@ -140,7 +144,14 @@ function validatePlay(cards, G, seat, isLeader) {
     const handPairs = findPairs(sameSuitCards);
     if (handPairs.length > rt.len) {
       const altPlays = rt.len === 1 ? handPairs : findAllSeqs(sameSuitCards, rt.len, G.sub).map(s => s.play);
-      altExists = altPlays.some(p => p.every(c => cardScore(c) === 0));
+      if (altPlays.length) {
+        altExists = altPlays.some(p => p.every(c => cardScore(c) === 0));
+      } else {
+        // 凑不出连队只能散出：任何张数相同的子集都合法，按「未出非分值牌 ≥ 所出分值牌」判断可替换性
+        const scorePlayed = cards.filter(c => cardScore(c) > 0).length;
+        const nsAvailable = sameSuitCards.filter(c => cardScore(c) === 0 && !cards.find(x => x.uid === c.uid)).length;
+        altExists = scorePlayed > 0 && nsAvailable >= scorePlayed;
+      }
     } else {
       const forced = {};
       for (const p of handPairs) for (const c of p) forced[c.uid] = 1;
@@ -203,7 +214,23 @@ function buildHints(hand, G, isLeader) {
           if (!seenU[cc.uid]) { seenU[cc.uid] = 1; combo.push(cc); }
         combo = padToNWithSame(combo, hand, n, G.roundCat, G.sub);
         if (combo.length === n) r.push(combo);
+      } else if (allP.length > G.roundType.len) {
+        // 对子多于要求：任选 len 对的散出候选（凑不出连队时唯一合法散出；能凑出时由下方校验过滤）
+        for (const comboPairs of chooseK(allP, G.roundType.len)) {
+          const flat = [];
+          const seenU = {};
+          let ok = true;
+          for (const p of comboPairs) for (const cc of p) {
+            if (seenU[cc.uid]) { ok = false; break; }
+            seenU[cc.uid] = 1;
+            flat.push(cc);
+          }
+          if (ok && flat.length === n) r.push(flat);
+        }
       }
+      // 全非分值散出（对子多但凑不出连队时，允许出 n 张散张）
+      const nsPool = pool.filter(c => cardScore(c) === 0);
+      if (nsPool.length >= n) r.push(pickFillN(nsPool, n, G.sub));
     }
     if (!r.length) {
       // 无成型组合：出同花色（优先非分值）+ 补齐，保证满足张数要求

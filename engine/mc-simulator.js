@@ -8,7 +8,7 @@
 
 const {
   cardScore, cardCat, cardRank,
-  sortHand, findPairs, findAllSeqs, getPlayType, totalScore, pickFillN, padToN, padToNWithSame, dedupPlays,
+  sortHand, findPairs, findAllSeqs, getPlayType, totalScore, pickFillN, padToN, padToNWithSame, chooseK, dedupPlays,
   comparePlay, getRevPairCards, validatePlay,
 } = require('../core/index.js');
 
@@ -82,6 +82,19 @@ function followCandidates(hand, G) {
         if (!seenU[cc.uid]) { seenU[cc.uid] = 1; combo.push(cc); }
       combo = padToNWithSame(combo, hand, n, G.roundCat, sub);
       if (combo.length === n) res.push(combo);
+    } else if (allP.length > G.roundType.len) {
+      // 对子多于要求：任选 len 对的散出候选（凑不出连队时唯一合法散出；能凑出时由校验过滤）
+      for (const comboPairs of chooseK(allP, G.roundType.len)) {
+        const flat = [];
+        const seenU = {};
+        let ok = true;
+        for (const p of comboPairs) for (const cc of p) {
+          if (seenU[cc.uid]) { ok = false; break; }
+          seenU[cc.uid] = 1;
+          flat.push(cc);
+        }
+        if (ok && flat.length === n) res.push(flat);
+      }
     }
     if (!res.length) res.push(pickFillN(pool, Math.min(pool.length, n), sub));
   }
@@ -134,6 +147,16 @@ function rolloutFollow(hand, roundCat, roundType, sub, n, rng) {
       for (const p of allP) for (const cc of p)
         if (!seenU[cc.uid]) { seenU[cc.uid] = 1; combo.push(cc); }
       return padToNWithSame(combo, hand, n, roundCat, sub);
+    }
+    if (allP.length > roundType.len) {
+      // 凑不出连队：随机任选 len 对散出
+      const comboPairs = chooseK(allP, roundType.len);
+      const pick = comboPairs[Math.floor(rng() * comboPairs.length)];
+      const flat = [];
+      const seenU = {};
+      for (const p of pick) for (const cc of p)
+        if (!seenU[cc.uid]) { seenU[cc.uid] = 1; flat.push(cc); }
+      if (flat.length === n) return flat;
     }
     return pickFillN(same, Math.min(same.length, n), sub);
   }

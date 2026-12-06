@@ -49,6 +49,21 @@ test('mcChoosePlay 无候选时返回 null（由 choosePlay 贪心兜底）', ()
   assert.strictEqual(mcChoosePlay([], G, true, 0), null);
 });
 
+test('MC 跟牌候选：对子多于要求且凑不出连队时，提供任选对子散出（用户场景）', () => {
+  const { followCandidates } = require('../engine/mc-simulator');
+  // 副主♠，跟 main 2连队；手牌 ♠7对+大王对+♦10对（权值 2/14/11，无连续对）
+  const hand = [mk('♠', '7', 1), mk('♠', '7', 2), mkJoker('big', 3), mkJoker('big', 4), mk('♦', '10', 5), mk('♦', '10', 6)];
+  const G = {
+    sub: '♠',
+    roundCat: 'main', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 8, roundBestCatScore: 2,
+    hands: [hand, [], [], []],
+  };
+  const cands = followCandidates(hand, G);
+  assert.ok(cands.length >= 3, '候选应包含任选两对的散出组合，实际 ' + cands.length);
+  for (const c of cands) assert.strictEqual(validatePlay(c, G, 0, false), null);
+});
+
 test('随机局面 ×30：AI 跟牌结果全部通过引擎校验（含反分值填分规则）', () => {
   for (let iter = 0; iter < 30; iter++) {
     const e = new GameEngine();

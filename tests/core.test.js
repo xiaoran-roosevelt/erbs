@@ -343,6 +343,43 @@ test('连队跟牌：同花色对子数恰好等于要求但不成连队时，�
   assert.ok(hasAllPairs, '提示应包含两对全出的组合');
 });
 
+test('连队跟牌防死锁：对子多于要求但凑不出连队时，允许任选散出（用户场景）', () => {
+  // 副主♠，领出 main 2连队（♠A对+♣2对）；手牌 ♠7对+大王对+♦10对（权值 2/14/11，无连续对）
+  const hand = [mk('♠', '7'), mk('♠', '7'), mkJoker('big'), mkJoker('big'), mk('♦', '10'), mk('♦', '10')];
+  const G = {
+    sub: '♠',
+    roundCat: 'main', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 8, roundBestCatScore: 2,
+    hands: [hand, [], [], []],
+  };
+  // 任选两对都应合法（此前被「必须出其中2对」误拦成死锁）
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[2], hand[3]], G, 0, false), null, '♠7对+大王对');
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[4], hand[5]], G, 0, false), null, '♠7对+♦10对');
+  assert.strictEqual(validatePlay([hand[2], hand[3], hand[4], hand[5]], G, 0, false), null, '大王对+♦10对');
+  const hints = buildHints(hand, G, false);
+  assert.ok(hints.length >= 3, '提示应包含各对子散出组合，实际 ' + hints.length);
+  for (const h of hints) assert.strictEqual(validatePlay(h, G, 0, false), null);
+});
+
+test('连队跟牌防死锁（反例）：对子多于要求且存在连队时，仍必须出连队', () => {
+  // 正主，领出 ♠ 2连队；手牌 ♠7/8/9 三对（权值 2/3/4，存在连队）
+  const hand = [mk('♠', '7'), mk('♠', '7'), mk('♠', '8'), mk('♠', '8'), mk('♠', '9'), mk('♠', '9')];
+  const G = {
+    sub: null,
+    roundCat: '♠', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  // 不连续的 ♠7对+♠9对 → 拒绝；连续的 ♠7对+♠8对 → 合法
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[4], hand[5]], G, 0, false),
+    '有3对同花色牌，必须出其中2对');
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[2], hand[3]], G, 0, false), null);
+  assert.strictEqual(validatePlay([hand[2], hand[3], hand[4], hand[5]], G, 0, false), null);
+  const hints = buildHints(hand, G, false);
+  for (const h of hints) assert.strictEqual(validatePlay(h, G, 0, false), null);
+  assert.strictEqual(hints.length, 2, '提示应只剩两个连队：' + JSON.stringify(hints.map(h => h.map(c => cardLabel(c)))));
+});
+
 test('手牌不足本轮要求张数：必须全出', () => {
   // 领出 2 连队（4张），手牌只剩 3 张
   const hand = [mk('♠', '7'), mk('♠', '7'), mk('♥', 'K')];

@@ -155,6 +155,23 @@ function padToNWithSame(play, hand, n, roundCat, sub) {
 }
 
 /**
+ * 从 list 中取 k 项的所有组合（k 较小，仅供散出候选生成）
+ */
+function chooseK(list, k) {
+  const res = [];
+  const rec = (start, cur) => {
+    if (cur.length === k) { res.push(cur.slice()); return; }
+    for (let i = start; i < list.length; i++) {
+      cur.push(list[i]);
+      rec(i + 1, cur);
+      cur.pop();
+    }
+  };
+  rec(0, []);
+  return res;
+}
+
+/**
  * 出牌的唯一键（去重用）
  */
 function playKey(play) {
@@ -183,6 +200,7 @@ module.exports = {
   pickFillN,
   padToN,
   padToNWithSame,
+  chooseK,
   playKey,
   dedupPlays,
 };

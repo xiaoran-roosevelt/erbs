@@ -14,6 +14,7 @@ const path = require('node:path');
 // ── 全局 mock（必须在 require game.js 之前） ──
 const storage = { erbs_muted: true }; // 静音跳过音效生成，加快测试
 const requests = []; // wx.request 捕获
+let requestRespond = { statusCode: 200, data: { ok: true } }; // 可配置的响应
 
 global.wx = {
   getStorageSync(key) { return storage[key] !== undefined ? storage[key] : ''; },
@@ -23,7 +24,7 @@ global.wx = {
   showModal() {},
   request(opts) {
     requests.push(opts);
-    if (opts.success) opts.success({ data: {} });
+    if (opts.success) opts.success(requestRespond);
   },
   createInnerAudioContext() {
     return { src: '', play() {}, stop() {}, destroy() {}, onEnded() {}, onStop() {}, onError() {} };
@@ -295,4 +296,26 @@ test('牌局日志：整局打通后上传到配置地址（含各家手牌快�
   assert.strictEqual(storage['erbs_log_pending'].length, 0, '上传成功后待传队列应清空');
   // 本地保存最近一局
   assert.ok(storage['erbs_log_last'] && storage['erbs_log_last'].events.length > 0, '本地应保存最近一局');
+});
+
+test('牌局日志：上传被拒（404/旧服务）时待传队列保留，不吞数据', () => {
+  requests.length = 0;
+  storage['erbs_log_pending'] = [];
+  const page = makePage();
+  page.logApi = 'http://127.0.0.1:8787/log';
+  const fakeTrace = { ver: 1, ts: 't', events: [{ t: 0, type: 'end' }] };
+
+  // 旧服务响应（404 + 无 ok 字段）：不得清空队列
+  const prevRespond = requestRespond;
+  requestRespond = { statusCode: 404, data: { text: '仅支持 POST /review' } };
+  try {
+    page._uploadPending([fakeTrace]);
+  } finally {
+    requestRespond = prevRespond;
+  }
+  assert.strictEqual(storage['erbs_log_pending'].length, 1, '404 响应不得清空待传队列');
+
+  // 正常 2xx ok 响应：清空队列
+  page._uploadPending([fakeTrace]);
+  assert.strictEqual(storage['erbs_log_pending'].length, 0, '2xx ok 响应应清空队列');
 });

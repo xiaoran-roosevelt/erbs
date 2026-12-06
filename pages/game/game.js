@@ -818,16 +818,24 @@ Page({
 
   _uploadPending: function (pending) {
     if (!this.logApi || !pending || !pending.length) return;
+    var keep = pending.slice(-20);
     wx.request({
       url: this.logApi,
       method: 'POST',
       data: { traces: pending },
       timeout: 10000,
-      success: function () {
-        try { wx.setStorageSync('erbs_log_pending', []); } catch (e) {}
+      success: function (res) {
+        // 严格校验：2xx 且服务端确认 ok 才算成功（404/旧服务等响应不能吞掉队列）
+        var okUpload = res && res.statusCode >= 200 && res.statusCode < 300 &&
+          res.data && res.data.ok === true;
+        if (okUpload) {
+          try { wx.setStorageSync('erbs_log_pending', []); } catch (e) {}
+        } else {
+          try { wx.setStorageSync('erbs_log_pending', keep); } catch (e) {}
+        }
       },
       fail: function () {
-        try { wx.setStorageSync('erbs_log_pending', pending.slice(-20)); } catch (e) {}
+        try { wx.setStorageSync('erbs_log_pending', keep); } catch (e) {}
       },
     });
   },

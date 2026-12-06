@@ -22,6 +22,7 @@ npm test        # 等价于 node --test tests/core.test.js tests/engine.test.js 
 - `tests/helpers.js` 提供标准开局（`setupRound`）与整局模拟（`playFullGame`）等共享工具。
 - `tests/page.test.js` 用 Page/wx mock + 即时定时器加载真实 `pages/game/game.js`，可把一整局（发牌→喊牌→反牌→出牌→结算）同步跑完。
 - 测试目录与 `package.json` 已通过 `project.config.json` 的 `packOptions.ignore` 排除，不会打进小程序包。
+- `tools/audit-diff.js` / `tools/audit-rules-diff.js`：对旧基线（`git show 247ebd7:utils/game-logic.js`）做差分审计，重构规则层后可用它们确认无意外回归。
 
 ## 项目结构（分层架构）
 

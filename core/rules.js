@@ -116,31 +116,38 @@ function validatePlay(cards, G, seat, isLeader) {
     const sameSuitInHand = hand.filter(c => cardCat(c, G.sub) === G.roundCat);
     const allPairsInHand = findPairs(sameSuitInHand);
 
-    if (allPairsInHand.length === 0) return null;
-
-    const pairsNeeded = rt.len;
-
-    if (allPairsInHand.length <= pairsNeeded) {
+    if (allPairsInHand.length > rt.len) {
+      if (t.type !== 'pair' || t.len !== rt.len)
+        return `有${allPairsInHand.length}对同花色牌，必须出其中${rt.len}对`;
+    } else if (allPairsInHand.length > 0) {
       const missingPair = allPairsInHand.some(p => !p.every(c => cards.find(x => x.uid === c.uid)));
       if (missingPair) return '同花色对子不足，需将所有同花色对子全部出完';
-      // 对子全部出完后允许散出（不再强制成连队），否则该玩家无牌可出
-      return null;
+      // 对子全出后允许散出；散出部分继续受下方反分值垫牌约束
     }
-    if (t.type !== 'pair' || t.len !== pairsNeeded)
-      return `有${allPairsInHand.length}对同花色牌，必须出其中${pairsNeeded}对`;
+    // 手牌无同花色对子：允许散出；散出部分同样受下方反分值垫牌约束
   }
 
-  // 跟同花色（含主牌）单张/对子：压不过当前最大、且存在同牌型的非分值替代出法时，不能主动出分值牌
-  // 替代必须满足本轮牌型要求（对子跟牌时，单张非分值牌不算替代），否则会造成无牌可出的死锁
+  // 跟同花色（含主牌）：压不过当前最大、且存在可替换的非分值出法时，不能主动出分值牌。
+  // 替代必须满足本轮牌型要求，否则会制造「无牌可出」的死锁：
+  //   单张 → 手中有非分值同花色牌；
+  //   成型对子/连队 → 存在非分值对子/连队；
+  //   散出/全出 → 自由散出部分（被迫带出的对子不算）可用未出的非分值牌替换。
   const sameSuitCards = hand.filter(c => cardCat(c, G.sub) === G.roundCat);
   let altExists = false;
   if (rt.type === 'single') {
     altExists = sameSuitCards.some(c => cardScore(c) === 0);
   } else if (rt.type === 'pair') {
-    const altPlays = rt.len === 1
-      ? findPairs(sameSuitCards)
-      : findAllSeqs(sameSuitCards, rt.len, G.sub).map(s => s.play);
-    altExists = altPlays.some(p => p.every(c => cardScore(c) === 0));
+    const handPairs = findPairs(sameSuitCards);
+    if (handPairs.length > rt.len) {
+      const altPlays = rt.len === 1 ? handPairs : findAllSeqs(sameSuitCards, rt.len, G.sub).map(s => s.play);
+      altExists = altPlays.some(p => p.every(c => cardScore(c) === 0));
+    } else {
+      const forced = {};
+      for (const p of handPairs) for (const c of p) forced[c.uid] = 1;
+      const scoreLoose = cards.filter(c => cardScore(c) > 0 && !forced[c.uid]).length;
+      const nsAvailable = sameSuitCards.filter(c => cardScore(c) === 0 && !cards.find(x => x.uid === c.uid)).length;
+      altExists = scoreLoose > 0 && nsAvailable >= scoreLoose;
+    }
   }
   if (altExists && cards.some(c => cardScore(c) > 0)) {
     const myCS = (t.cat === 'main' ? 2 : t.cat === G.roundCat ? 1 : 0);

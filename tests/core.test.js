@@ -215,6 +215,62 @@ test('对子跟牌无死锁：全是压不过的分值对时，必须允许出�
   assert.strictEqual(hints.length, 2, '提示应包含两个分值对');
 });
 
+test('跟对子散出：有非分值牌时不能垫分值（用户场景：♥A/K/7/5 跟 ♥8 对）', () => {
+  const hand = [mk('♥', 'A'), mk('♥', 'K'), mk('♥', '7'), mk('♥', '5')];
+  const G = {
+    sub: '♠',
+    roundCat: '♥', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[1], hand[2]], G, 0, false), '有非分值同花色牌，不能主动填分', '♥K+♥7 应被禁止');
+  assert.strictEqual(validatePlay([hand[1], hand[3]], G, 0, false), '有非分值同花色牌，不能主动填分', '♥K+♥5 应被禁止');
+  assert.strictEqual(validatePlay([hand[0], hand[2]], G, 0, false), null, '♥A+♥7 全非分值应可出');
+  const hints = buildHints(hand, G, false);
+  assert.strictEqual(hints.length, 1, '提示应只剩全非分值散出');
+  assert.deepStrictEqual(hints[0].map(c => c.rank).sort(), ['7', 'A']);
+});
+
+test('跟对子散出防死锁：非分值牌不够替换时，必须允许垫分值', () => {
+  // 只有两张♥（1分值+1非分值），跟♥8对：必须全出，无全非分值替代
+  const hand = [mk('♥', 'K'), mk('♥', '7')];
+  const G = {
+    sub: '♠',
+    roundCat: '♥', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), null);
+  const hints = buildHints(hand, G, false);
+  assert.strictEqual(hints.length, 1);
+});
+
+test('跟对子全出防死锁：被迫带出的分值对不受限制', () => {
+  // 手上唯一的♥对是♥K对（分值），跟♥8对必须全出该对
+  const hand = [mk('♥', 'K'), mk('♥', 'K'), mk('♥', '7'), mk('♥', 'A')];
+  const G = {
+    sub: '♠',
+    roundCat: '♥', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), null, '♥K对是全出要求，必须放行');
+});
+
+test('连队全出：散出部分须优先非分值，但对子部分不受限', () => {
+  // 跟 2 连队：♥K对被迫带出，散出两张必须是 ♥7♥A 而非 ♥5
+  const hand = [mk('♥', 'K'), mk('♥', 'K'), mk('♥', '5'), mk('♥', '7'), mk('♥', 'A')];
+  const G = {
+    sub: null,
+    roundCat: '♥', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[2], hand[3]], G, 0, false),
+    '有非分值同花色牌，不能主动填分', '散出含♥5应被禁止');
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[3], hand[4]], G, 0, false), null, '♥K对+♥7♥A 应可出');
+});
+
 test('对子跟牌：存在非分值对时，仍禁止主动出分值对', () => {
   const hand = [
     mk('♥', '10'), mk('♥', '10'),

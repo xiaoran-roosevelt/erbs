@@ -119,8 +119,12 @@ Page({
   },
 
   onShow: function () {
-    if (this.engine && this.engine.phase === 'deal' && !this.timers[T_DEAL]) {
+    // 面板打开时（发牌中喊牌面板）不自动恢复，等玩家决策；
+    // AI 拟人延迟定时器若被 onHide 清理，则直接续发
+    if (this.engine && this.engine.phase === 'deal' && !this.timers[T_DEAL] &&
+        !this.timers[T_SHOUT] && !this.data.showShoutPanel && !this.data.showCountdown) {
       console.log('[onShow] 恢复发牌, dealIdx=' + this.engine.G.dealIdx);
+      this._dealPaused = false;
       this._dealLoop();
     }
   },
@@ -326,6 +330,7 @@ Page({
     this.hintList = [];
     this.hintIdx = 0;
     this._clearAllTimers();
+    this._dealPaused = false;
     this.engine.highScoreSeat = 0;
     this.engine.round = 0;
     this.engine.startRound();
@@ -334,16 +339,21 @@ Page({
 
   _dealLoop: function () {
     var res = this.engine.dealOne();
-    if (res.done) {
+    // dealIdx 判定覆盖两种结束：本张即最后一张，或暂停期间恢复路径已把牌发完（嵌套恢复）
+    if (this.engine.G.dealIdx >= 84) {
       delete this.timers[T_DEAL];
       return;
     }
+    // 喊牌面板/拟人延迟暂停中：由恢复入口（humanShout/humanPassShout/T_SHOUT 回调）继续
+    if (this._dealPaused) return;
     var self = this;
     this.timers[T_DEAL] = setTimeout(function () { self._dealLoop(); }, 65);
   },
 
   /**
-   * 发到一张牌：更新手牌展示；AI 拿到 10 时拟人延迟后喊牌（先拿先喊）
+   * 发到一张牌：更新手牌展示。
+   * 先拿先喊：AI 与人类拿到 10 都会暂停发牌给喊牌机会；
+   * AI 拟人延迟 1.5~2.5s 后喊牌，人类弹出喊牌面板 + 倒计时（超时自动放弃）。
    */
   _onDealCard: function (ev) {
     var engine = this.engine;
@@ -351,16 +361,33 @@ Page({
     this._addCardToHand(ev.seat, ev.card);
     if (G.dealIdx % 2 === 0) Audio.SFX.deal();
 
-    if (G.shouter < 0 && ev.seat !== 0 && !ev.card.joker && ev.card.rank === '10') {
-      var want = ai.pickShout(G.hands[ev.seat]);
-      if (want === ev.card.suit) {
-        // 暂停发牌链，拟人延迟 1.5~2.5s 后喊牌
-        this._clearTimer(T_DEAL);
-        var self = this;
-        this._setTimer(T_SHOUT, function () {
-          if (self.engine.G.shouter < 0) self.engine.shout(ev.seat, want);
-          if (self.engine.G.dealIdx < 84) self._dealLoop();
-        }, 1500 + Math.random() * 1000);
+    if (G.shouter < 0 && !ev.card.joker && ev.card.rank === '10') {
+      if (ev.seat === 0) {
+        // 人类拿到 10：暂停发牌，弹出喊牌面板（最后一张不暂停，交给 deal-done 倒计时）
+        if (G.dealIdx < 84) {
+          this._clearTimer(T_DEAL);
+          this._dealPaused = true;
+          this._refreshShoutPanel();
+          this._startDealPauseCountdown();
+        }
+      } else {
+        var want = ai.pickShout(G.hands[ev.seat]);
+        if (want === ev.card.suit) {
+          if (G.dealIdx >= 84) {
+            // 最后一张：立即登记喊牌（deal-done 尚未触发，避免与喊牌倒计时竞争）
+            engine.shout(ev.seat, want);
+          } else {
+            // 暂停发牌链，拟人延迟 1.5~2.5s 后喊牌
+            this._clearTimer(T_DEAL);
+            this._dealPaused = true;
+            var self = this;
+            this._setTimer(T_SHOUT, function () {
+              self._dealPaused = false;
+              if (self.engine.G.shouter < 0) self.engine.shout(ev.seat, want);
+              if (self.engine.G.dealIdx < 84) self._dealLoop();
+            }, 1500 + Math.random() * 1000);
+          }
+        }
       }
     }
   },
@@ -396,6 +423,31 @@ Page({
     tick();
   },
 
+  /**
+   * 发牌中人类拿到 10：暂停发牌 + 倒计时，超时自动放弃并恢复发牌
+   */
+  _startDealPauseCountdown: function () {
+    var t = 15;
+    var self = this;
+    var tick = function () {
+      if (self.engine.G.shouter >= 0) { self.setData({ showCountdown: false }); return; }
+      if (t <= 0) {
+        // 超时未喊：放弃本次机会，恢复发牌
+        self.setData({ showCountdown: false, showShoutPanel: false });
+        delete self.timers[T_CD];
+        if (self.engine.G.dealIdx < 84) {
+          self._dealPaused = false;
+          self._dealLoop();
+        }
+        return;
+      }
+      self.setData({ showCountdown: true, countdownText: '你拿到 10，可喊副主 · 剩 ' + t + 's' });
+      t--;
+      self.timers[T_CD] = setTimeout(tick, 1000);
+    };
+    tick();
+  },
+
   _refreshShoutPanel: function () {
     var myTens = this.engine.G.hands[0].filter(function (c) { return !c.joker && c.rank === '10'; });
     if (!myTens.length) return;
@@ -412,14 +464,28 @@ Page({
 
   humanShout: function (e) {
     var suit = e.currentTarget.dataset.suit;
+    if (this.engine.G.shouter >= 0) return;
     this.engine.shout(0, suit);
+    this._clearTimer(T_CD);
+    this.setData({ showShoutPanel: false, showCountdown: false });
+    // 发牌中喊牌：恢复发牌链
+    if (this.engine.G.phase === 'deal' && this.engine.G.dealIdx < 84) {
+      this._dealPaused = false;
+      this._dealLoop();
+    }
   },
 
   humanPassShout: function () {
     if (this.engine.G.shouter >= 0) return;
     this.setData({ showShoutPanel: false, showCountdown: false });
     this._clearTimer(T_CD);
-    this.engine.finishShoutPhase();
+    if (this.engine.G.phase === 'deal' && this.engine.G.dealIdx < 84) {
+      // 发牌中放弃喊牌：恢复发牌
+      this._dealPaused = false;
+      this._dealLoop();
+    } else {
+      this.engine.finishShoutPhase();
+    }
   },
 
   // ══════════════════════════════════════════
@@ -596,6 +662,7 @@ Page({
 
   nextRound: function () {
     this.setData({ showEndScreen: false });
+    this._dealPaused = false;
     this.engine.startRound();
     this._dealLoop();
   },

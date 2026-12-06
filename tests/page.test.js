@@ -30,6 +30,7 @@ let pageConfig = null;
 global.Page = function (cfg) { pageConfig = cfg; };
 
 // 即时定时器：全部同步执行（发牌链/倒计时/AI 拟人延迟即时触发）
+const realSetTimeout = setTimeout;
 global.setTimeout = function (fn) { fn(); return 1; };
 global.clearTimeout = function () {};
 
@@ -92,8 +93,7 @@ test('页面加载：onLoad 创建引擎、进入大厅', () => {
   assert.strictEqual(page.data.isLandscape, true);
 });
 
-test('选牌交互：startGame 到达人类回合，点击选中/取消（string uid）', () => {
-  const page = makePage();
+test('选牌交互：startGame 到达人类回合，点击选中/取消（string uid）', () => {  const page = makePage();
   page.onLoad();
   page.startGame(); // 即时定时器把发牌/喊牌/反牌/AI 出牌全部同步推进
 
@@ -119,6 +119,55 @@ test('选牌交互：startGame 到达人类回合，点击选中/取消（string
   page.data.canSelectCards = false;
   page.onCardTap({ currentTarget: { dataset: { uid: uidStr } } });
   assert.strictEqual(page.data.selectedCount, 0);
+});
+
+test('发牌中人类拿到10：暂停发牌弹出面板，喊牌登记副主', () => {
+  // 用真实定时器验证「发牌暂停」这一可见行为
+  global.setTimeout = realSetTimeout;
+  try {
+    const page = makePage();
+    page.onLoad();
+    page.engine.startRound();
+    page.engine.G.dealIdx = 40; // 模拟发牌中途
+    const ten = { suit: '♥', rank: '10', joker: false, uid: 999901 };
+    page.engine.G.hands[0].push(ten);
+    page._onDealCard({ seat: 0, card: ten });
+    assert.strictEqual(page.data.showShoutPanel, true, '发牌中拿到10应立即弹出喊牌面板');
+    assert.strictEqual(page.data.showCountdown, true, '应显示喊牌倒计时');
+    assert.strictEqual(page._dealPaused, true, '发牌链应暂停');
+    // 喊牌：登记副主、面板关闭（把 dealIdx 设满避免恢复发牌链跑真实定时器）
+    page.engine.G.dealIdx = 84;
+    page.humanShout({ currentTarget: { dataset: { suit: '♥' } } });
+    assert.strictEqual(page.engine.G.shouter, 0);
+    assert.strictEqual(page.engine.G.sub, '♥');
+    assert.strictEqual(page.data.showShoutPanel, false);
+    page._clearAllTimers();
+  } finally {
+    global.setTimeout = function (fn) { fn(); return 1; };
+  }
+});
+
+test('发牌中放弃喊牌（发牌已结束时）：打正主开局', () => {
+  global.setTimeout = realSetTimeout;
+  try {
+    const page = makePage();
+    page.onLoad();
+    page.engine.startRound();
+    page.engine.G.dealIdx = 40;
+    const ten = { suit: '♥', rank: '10', joker: false, uid: 999902 };
+    page.engine.G.hands[0].push(ten);
+    page._onDealCard({ seat: 0, card: ten });
+    assert.strictEqual(page.data.showShoutPanel, true);
+    // 暂停期间发牌已发完（dealIdx=84），此时放弃 → 直接打正主
+    page.engine.G.dealIdx = 84;
+    page.humanPassShout();
+    assert.strictEqual(page.data.showShoutPanel, false);
+    assert.strictEqual(page.engine.G.shouter, -1);
+    assert.strictEqual(page.engine.phase, 'play', '发牌已结束且放弃喊牌应打正主开局');
+    page._clearAllTimers();
+  } finally {
+    global.setTimeout = function (fn) { fn(); return 1; };
+  }
 });
 
 test('整局打通：提示出牌驱动整局至结算，总分 240、累计账正确', () => {

@@ -289,6 +289,98 @@ test('对子跟牌：存在非分值对时，仍禁止主动出分值对', () =>
   assert.strictEqual(hints.length, 1, '提示只应包含非分值对');
 });
 
+test('有分值必压（单张）：桌上有 ♦K，手上有主牌时不能垫牌（用户场景）', () => {
+  // 副主♠：有人领出 ♦K（10分），我手上有 ♠K（主牌，能压）和 ♥J
+  const hand = [mk('♠', 'K'), mk('♥', 'J')];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'single', len: 1 },
+    roundBestRank: 7, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♦', 'K')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), '本轮已有分值，能压必须压', '垫 ♥J 应被禁止');
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), null, '出 ♠K 压应合法');
+  const hints = buildHints(hand, G, false);
+  assert.deepStrictEqual(hints.map(h => h.map(c => cardLabel(c))), [['♠K']], '提示应只剩能压的主牌');
+});
+
+test('有分值必压：桌上无分值时仍可自由垫牌', () => {
+  // 领出 ♦9（0分）：垫 ♥J 不受限
+  const hand = [mk('♠', 'K'), mk('♥', 'J')];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'single', len: 1 },
+    roundBestRank: 4, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♦', '9')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), null);
+});
+
+test('有分值必压：压不过时（无主牌）仍可垫牌，不制造死锁', () => {
+  // 领出 ♦K（10分），我只有 ♥J 和 ♦9（非分值垫牌）
+  const hand = [mk('♥', 'J'), mk('♦', '9')];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'single', len: 1 },
+    roundBestRank: 7, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♦', 'K')] } },
+    hands: [hand, [], [], []],
+  };
+  // ♦9 是同花色须跟 ♦9；再验证无 ♦ 时垫 ♥J 也合法
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), null);
+  const hand2 = [mk('♥', 'J'), mk('♣', '9')];
+  const G2 = { ...G, hands: [hand2, [], [], []] };
+  assert.strictEqual(validatePlay([hand2[0]], G2, 0, false), null);
+});
+
+test('有分值必压（对子）：手上有主对时，垫散出被禁止', () => {
+  // 领出 ♦K对（20分），我有 ♠7对（主对，副主♠）和散牌 ♥9/♥J
+  const hand = [mk('♠', '7'), mk('♠', '7'), mk('♥', '9'), mk('♥', 'J')];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 7, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♦', 'K'), mk('♦', 'K')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[2], hand[3]], G, 0, false), '本轮已有分值，能压必须压', '垫 ♥9+♥J 应被禁止');
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), null, '出 ♠7对 压应合法');
+  const hints = buildHints(hand, G, false);
+  for (const h of hints) assert.strictEqual(validatePlay(h, G, 0, false), null);
+  assert.ok(hints.some(h => h.length === 2 && h.every(c => c.suit === '♠')), '提示应包含主对');
+});
+
+test('有分值必压（连队）：手上有能压的连队时，散出被禁止', () => {
+  // 领出 ♦K对+♦A对（20分，2连队）；我有 main 连队 ♠7对+♠8对（副主♠）和散牌
+  const hand = [mk('♠', '7'), mk('♠', '7'), mk('♠', '8'), mk('♠', '8'), mk('♥', '9'), mk('♥', 'J')];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 7, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♦', 'K'), mk('♦', 'K'), mk('♦', 'A'), mk('♦', 'A')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[4], hand[5]], G, 0, false), '本轮已有分值，能压必须压', '散出应被禁止');
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[2], hand[3]], G, 0, false), null, '出连队压应合法');
+});
+
+test('有分值必压（连队压不过）：无更大连队时散出仍允许', () => {
+  // 领出 main 连队 ♠K对+♠A对（20分，正主模式 rank 7/8）；我只有 ♦10对（一对）+ 散张
+  const hand = [mk('♦', '10'), mk('♦', '10'), mk('♥', '9'), mk('♥', 'J'), mk('♣', '5')];
+  const G = {
+    sub: null,
+    roundCat: 'main', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 7, roundBestCatScore: 2,
+    subPlays: { 1: { cards: [mk('♠', 'K'), mk('♠', 'K'), mk('♠', 'A'), mk('♠', 'A')] } },
+    hands: [hand, [], [], []],
+  };
+  // 同花色（main）对子 1 对 ≤ 2 对：全出 ♦10对 + 补齐 ♥9♥J（fill，压不过；无更大连队）
+  const play = [hand[0], hand[1], hand[2], hand[3]];
+  assert.strictEqual(validatePlay(play, G, 0, false), null);
+});
+
 test('副牌垫分值仍受限；主牌不受限', () => {
   const hand = [mk('♣', 'K'), mk('♥', '7'), mk('♠', 'K')];
   const G = {

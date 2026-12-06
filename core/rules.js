@@ -4,7 +4,7 @@
  */
 
 const { cardScore, cardCat, cardRank, REV_ORDER } = require('./card');
-const { findPairs, findAllSeqs, getPlayType, pickFillN, padToNWithSame, chooseK, dedupPlays } = require('./hand');
+const { findPairs, findAllSeqs, getPlayType, totalScore, pickFillN, padToNWithSame, chooseK, dedupPlays } = require('./hand');
 
 /**
  * 反牌等级比较：key 是否高于 cur
@@ -20,6 +20,24 @@ function getRevPairCards(hand, key) {
   if (key === 'bigjoker') return findPairs(hand.filter(c => c.joker && c.jokerType === 'big'))[0] || null;
   if (key === 'smalljoker') return findPairs(hand.filter(c => c.joker && c.jokerType === 'small'))[0] || null;
   return findPairs(hand.filter(c => !c.joker && c.rank === '10' && c.suit === key))[0] || null;
+}
+
+/**
+ * 手牌中是否存在能压过当前最大的合法出法（单张/对子/连队）。
+ * 「有分值必压」规则的防死锁判断：只有存在能压出法时才强制压。
+ */
+function canBeatExists(hand, G, rt) {
+  const sub = G.sub;
+  const catScoreOf = cat => (cat === 'main' ? 2 : cat === G.roundCat ? 1 : 0);
+  const canBeatCard = c => {
+    const cs = catScoreOf(cardCat(c, sub));
+    return cs > G.roundBestCatScore || (cs === G.roundBestCatScore && cardRank(c, sub) > G.roundBestRank);
+  };
+  const same = hand.filter(c => cardCat(c, sub) === G.roundCat);
+  const pool = same.length ? same : hand;
+  if (rt.type === 'single') return pool.some(canBeatCard);
+  if (rt.len === 1) return findPairs(pool).some(p => canBeatCard(p[0]));
+  return findAllSeqs(pool, rt.len, sub).some(s => canBeatCard(s.play[0]));
 }
 
 /**
@@ -81,6 +99,17 @@ function validatePlay(cards, G, seat, isLeader) {
   if (cards.length !== n) return `必须出${n}张`;
 
   const rt = G.roundType;
+
+  // 本轮已有分值牌：能压必须压（用户规则：单张/对子/连队统一适用，
+  // 垫牌/散出同样不能绕过——放在垫牌分支之前）
+  const trickHasScore = Object.keys(G.subPlays || {}).some(k => totalScore(G.subPlays[k].cards) > 0);
+  if (trickHasScore) {
+    const myCS = (t.cat === 'main' ? 2 : t.cat === G.roundCat ? 1 : 0);
+    const beatsBest = t.type === rt.type && t.len === rt.len &&
+      (myCS > G.roundBestCatScore || (myCS === G.roundBestCatScore && t.rank > G.roundBestRank));
+    if (!beatsBest && canBeatExists(hand, G, rt))
+      return '本轮已有分值，能压必须压';
+  }
 
   const sameCountInHand = hand.filter(c => cardCat(c, G.sub) === G.roundCat).length;
   const mySame = cards.filter(c => cardCat(c, G.sub) === G.roundCat).length;

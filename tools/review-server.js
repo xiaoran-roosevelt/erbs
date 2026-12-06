@@ -63,12 +63,14 @@ function handleLog(req, res, body) {
 }
 
 const server = http.createServer((req, res) => {
+  const t0 = Date.now();
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
   const url = req.url.split('?')[0];
+  console.log('[log-server] ' + new Date().toISOString() + ' ' + req.method + ' ' + url);
   if (req.method !== 'POST' || (url !== '/review' && url !== '/log')) {
     res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ text: '仅支持 POST /review 与 POST /log' }));
@@ -82,14 +84,20 @@ const server = http.createServer((req, res) => {
   });
   req.on('end', async () => {
     try {
-      if (url === '/log') { handleLog(req, res, body); return; }
+      if (url === '/log') {
+        handleLog(req, res, body);
+        console.log('[log-server] /log 处理完成 ' + (Date.now() - t0) + 'ms body=' + body.length + 'B');
+        return;
+      }
       const event = JSON.parse(body || '{}');
       const result = await review.main(event);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(result));
+      console.log('[log-server] /review 处理完成 ' + (Date.now() - t0) + 'ms');
     } catch (e) {
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ text: '服务异常: ' + (e && e.message) }));
+      console.error('[log-server] 500: ' + (e && e.message));
     }
   });
 });

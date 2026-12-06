@@ -8,6 +8,7 @@
       { "type": "folder", "value": ".git" },
       { "type": "file", "value": "package.json" },
       { "type": "file", "value": "CLAUDE.md" },
+      { "type": "file", "value": "RULES.md" },
       { "type": "file", "value": ".gitignore" }
     ]
   },

@@ -30,6 +30,7 @@ npm test        # 等价于 node --test tests/core.test.js tests/engine.test.js 
 ├── app.js / app.json / app.wxss   # 小程序入口、配置、全局样式
 ├── project.config.json            # 开发者工具配置（packOptions 排除 tests/tools 等）
 ├── package.json                   # 仅声明 npm test 脚本，小程序本身无 npm 依赖
+├── RULES.md                       # 权威规则文档（完整、严谨版；规则实现以 core/rules.js 为准）
 ├── core/                          # 纯规则层（无副作用，Node 与小程序通用）
 │   ├── card.js                    # 常量、分值、类别、权值、对子判定
 │   ├── deck.js                    # 84 张牌组生成与洗牌
@@ -99,6 +100,8 @@ npm test        # 等价于 node --test tests/core.test.js tests/engine.test.js 
 - 正式环境可将日志地址指向云函数/自建服务入库（当前项目无云环境，JSONL 先落本地；后续可迁移 CloudBase 云开发数据库）
 
 ## 游戏规则概要
+
+> 完整严谨的规则文档见 [RULES.md](RULES.md)。本节为开发速查摘要。
 
 - **牌组**：两副标准扑克牌（去掉 3/4/6），共 84 张。大王×2、小王×2、普通牌 80 张
 - **总分**：240 分。分牌：5=5分，10/K/王牌=10分

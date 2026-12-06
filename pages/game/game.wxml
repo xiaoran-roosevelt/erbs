@@ -1,5 +1,5 @@
 <!-- 二百四 — 游戏主页面 -->
-<view class="page {{isLandscape ? 'landscape' : ''}}">
+<view class="page {{isLandscape ? 'landscape' : 'portrait'}}">
 
   <!-- ═══════════ 大厅 ═══════════ -->
   <view id="lobby" wx:if="{{phase === 'lobby'}}">
@@ -12,227 +12,204 @@
       <button class="btn btn-primary btn-block" bindtap="startGame">开始游戏</button>
       <view class="lrow">
         <button class="btn btn-ghost lrow-btn" bindtap="showRules">规则说明</button>
-        <button class="btn btn-ghost lrow-btn" bindtap="toggleMuted">{{muted ? '🔇 音效关' : '🔊 音效开'}}</button>
+        <button class="btn btn-ghost lrow-btn" bindtap="toggleMuted">音效：{{muted ? '关' : '开'}}</button>
         <button class="btn btn-ghost lrow-btn" bindtap="setupReview">复盘设置</button>
       </view>
       <view class="sep"></view>
-      <view style="font-size:18rpx;color:var(--t3);text-align:center">你 vs AI×3 · 84张牌 · 总分240分</view>
+      <view class="lobby-meta">你 vs AI×3 · 84张牌 · 总分240分</view>
     </view>
   </view>
 
-  <!-- ═══════════ 游戏面板 ═══════════ -->
-  <view id="game-board" class="{{isLandscape ? 'landscape' : ''}}" wx:elif="{{phase !== 'lobby'}}">
+  <!-- ═══════════ 游戏牌桌 ═══════════ -->
+  <view id="game-board" wx:elif="{{phase !== 'lobby'}}">
 
-    <!-- 顶栏 -->
+    <!-- 顶部信息条 -->
     <view id="topbar">
-      <view class="gtitle">二百四</view>
+      <view class="brand-lockup">
+        <view class="brand-mark">二百四</view>
+        <view class="phase-light {{canSelectCards ? 'your-turn' : ''}}"></view>
+      </view>
       <view class="chips">
         <view class="chip">副主 <text class="cv {{subSuitGold ? 'gold' : ''}}">{{subSuitDisplay}}</text></view>
-        <view class="chip">第<text class="cv">{{roundNum}}</text>局</view>
-        <view class="chip">你 <text class="cv">{{humanScore}}分</text></view>
+        <view class="chip">第 <text class="cv">{{roundNum}}</text> 局</view>
+        <view class="chip">本局 <text class="cv">{{humanScore}}</text></view>
         <view class="chip">累计 <text class="cv {{cumScore > 0 ? 'pos' : cumScore < 0 ? 'neg' : ''}}">{{cumScoreText}}</text></view>
       </view>
     </view>
 
-    <view id="middle-area" class="{{isLandscape ? 'landscape' : ''}}">
+    <!-- 四座位牌桌：上 AI二 / 左 AI三 / 右 AI一 / 下 玩家 -->
+    <view id="table-layout">
 
-      <!-- ═══════════ 横屏布局 ═══════════ -->
-      <block wx:if="{{isLandscape}}">
+      <!-- 上家：AI二 -->
+      <view class="opponent-seat seat-top {{players[2].active ? 'seat-active' : ''}}">
+        <view class="opponent-hand hand-top" aria-hidden="true">
+          <view class="back-slot back-slot-top" wx:for="{{players[2].handCards}}" wx:key="uid">
+            <playing-card size="small" orientation="portrait" faceUp="{{false}}" />
+          </view>
+        </view>
+        <view class="player-badge">
+          <view class="turn-indicator" wx:if="{{players[2].active}}"></view>
+          <text class="player-name">{{players[2].name}}</text>
+          <text class="player-score">{{players[2].score}}分</text>
+          <text class="card-count">{{players[2].handCount}}张</text>
+          <text class="role-pill {{players[2].rolePillClass}}" wx:if="{{players[2].rolePill}}">{{players[2].rolePill}}</text>
+        </view>
+      </view>
 
-        <!-- AI 行：AI三 / AI二 / AI一 水平排列 -->
-        <view id="ai-row">
-          <!-- AI三 seat=3 -->
-          <view class="ai-slot">
-            <view class="ptag {{players[3].active ? 'active' : ''}}">
-              <view class="tdot" wx:if="{{players[3].active}}"></view>
-              <text class="pn">{{players[3].name}}</text>
-              <text class="ps">{{players[3].score}}分</text>
-              <view class="rpill {{players[3].rolePillClass}}" wx:if="{{players[3].rolePill}}">{{players[3].rolePill}}</view>
-            </view>
-            <view class="hcnt">{{players[3].handCount}}张</view>
-            <view class="ai-cards">
-              <playing-card wx:for="{{players[3].handCards}}" wx:key="uid" size="small" orientation="landscape" faceUp="{{false}}" />
+      <!-- 左家：AI三 -->
+      <view class="opponent-seat seat-left {{players[3].active ? 'seat-active' : ''}}">
+        <view class="player-badge player-badge-side">
+          <view class="turn-indicator" wx:if="{{players[3].active}}"></view>
+          <text class="player-name">{{players[3].name}}</text>
+          <text class="player-score">{{players[3].score}}分</text>
+          <text class="card-count">{{players[3].handCount}}张</text>
+          <text class="role-pill {{players[3].rolePillClass}}" wx:if="{{players[3].rolePill}}">{{players[3].rolePill}}</text>
+        </view>
+        <view class="opponent-hand hand-side hand-left" aria-hidden="true">
+          <view class="back-slot back-slot-side" wx:for="{{players[3].handCards}}" wx:key="uid">
+            <playing-card size="small" orientation="landscape" faceUp="{{false}}" />
+          </view>
+        </view>
+      </view>
+
+      <!-- 中央出牌区 -->
+      <view id="table-center">
+        <view id="statusbar" class="{{canSelectCards ? 'status-your-turn' : ''}}">
+          <view class="status-dot"></view>
+          <text>{{statusText}}</text>
+        </view>
+
+        <view id="trick-stage">
+          <view class="table-ring"></view>
+          <view class="trick-summary">
+            <text class="trick-score">{{roundScore}}</text>
+            <text class="trick-unit">本轮分</text>
+            <text class="trick-progress">{{subPlays.length}} / 4</text>
+          </view>
+
+          <view
+            wx:for="{{subPlays}}"
+            wx:key="seat"
+            class="rplay {{item.pos}} {{subWinner === item.seat ? 'win-hl' : ''}}"
+          >
+            <view class="rplay-meta">{{players[item.seat].name}}</view>
+            <view class="rplay-pile">
+              <view class="played-card-slot" wx:for="{{item.cards}}" wx:for-item="c" wx:key="uid">
+                <playing-card size="compact" orientation="portrait" faceUp="{{true}}" card="{{c}}" />
+              </view>
             </view>
           </view>
-          <!-- AI二 seat=2 -->
-          <view class="ai-slot">
-            <view class="ptag {{players[2].active ? 'active' : ''}}">
-              <view class="tdot" wx:if="{{players[2].active}}"></view>
-              <text class="pn">{{players[2].name}}</text>
-              <text class="ps">{{players[2].score}}分</text>
-              <view class="rpill {{players[2].rolePillClass}}" wx:if="{{players[2].rolePill}}">{{players[2].rolePill}}</view>
-            </view>
-            <view class="hcnt">{{players[2].handCount}}张</view>
-            <view class="ai-cards">
-              <playing-card wx:for="{{players[2].handCards}}" wx:key="uid" size="small" orientation="landscape" faceUp="{{false}}" />
-            </view>
-          </view>
-          <!-- AI一 seat=1 -->
-          <view class="ai-slot">
-            <view class="ptag {{players[1].active ? 'active' : ''}}">
-              <view class="tdot" wx:if="{{players[1].active}}"></view>
-              <text class="pn">{{players[1].name}}</text>
-              <text class="ps">{{players[1].score}}分</text>
-              <view class="rpill {{players[1].rolePillClass}}" wx:if="{{players[1].rolePill}}">{{players[1].rolePill}}</view>
-            </view>
-            <view class="hcnt">{{players[1].handCount}}张</view>
-            <view class="ai-cards">
-              <playing-card wx:for="{{players[1].handCards}}" wx:key="uid" size="small" orientation="landscape" faceUp="{{false}}" />
-            </view>
+
+          <view class="trick-empty" wx:if="{{subPlays.length === 0}}">等待首出</view>
+        </view>
+
+        <!-- 阶段操作面板 -->
+        <view id="shout-panel" wx:if="{{showShoutPanel}}">
+          <view class="panel-title">你有 10，可以喊副主</view>
+          <view class="panel-sub" wx:if="{{showCountdown}}">{{countdownText}}</view>
+          <view class="panel-actions">
+            <button wx:for="{{shoutSuits}}" wx:key="suit" class="btn btn-ghost btn-sm suit-btn" bindtap="humanShout" data-suit="{{item.suit}}">{{item.suit}} {{item.name}}</button>
+            <button class="btn btn-ghost btn-sm" bindtap="humanPassShout">不喊</button>
           </view>
         </view>
 
-        <!-- 中央信息区 -->
-        <view id="tcenter">
-          <view id="statusbar">{{statusText}}</view>
-          <view id="round-plays" wx:if="{{subPlays.length > 0}}">
-            <block wx:for="{{subPlays}}" wx:key="pos">
-              <view class="rplay {{item.pos}} {{subWinner === item.seat ? 'win-hl' : ''}}">
-                <view class="rplay-meta">{{players[item.seat].name}}</view>
-                <view class="rplay-pile">
-                  <playing-card wx:for="{{item.cards}}" wx:for-item="c" wx:key="uid" size="medium" orientation="portrait" faceUp="{{true}}" card="{{c}}" />
-                </view>
-              </view>
-            </block>
-          </view>
-          <view id="shout-panel" wx:if="{{showShoutPanel}}">
-            <view class="shout-lbl">你有10，可以喊副主</view>
-            <view class="shout-cd" wx:if="{{showCountdown}}">{{countdownText}}</view>
-            <view id="shout-btns">
-              <button wx:for="{{shoutSuits}}" wx:key="suit" class="btn btn-ghost btn-sm" bindtap="humanShout" data-suit="{{item.suit}}">{{item.suit}} {{item.name}}</button>
-            </view>
-          </view>
-          <view id="countdown-bar" wx:if="{{showCountdown && !showShoutPanel}}">{{countdownText}}</view>
-          <view id="rev-panel" wx:if="{{showRevPanel}}">
-            <text class="fl">反牌：</text>
+        <view id="countdown-bar" wx:if="{{showCountdown && !showShoutPanel}}">{{countdownText}}</view>
+
+        <view id="rev-panel" wx:if="{{showRevPanel}}">
+          <view class="panel-title">选择反牌</view>
+          <view class="panel-actions">
             <button wx:for="{{revOptions}}" wx:key="key" class="btn {{item.key === 'pass' ? 'btn-red' : 'btn-ghost'}} btn-sm" disabled="{{item.disabled}}" bindtap="humanRev" data-key="{{item.key}}">{{item.label}}</button>
           </view>
         </view>
+      </view>
 
-        <!-- 人类信息栏 -->
-        <view id="z-bottom-info">
-          <view class="ptag {{players[0].active ? 'active' : ''}}">
-            <view class="tdot" wx:if="{{players[0].active}}"></view>
-            <text class="pn">{{players[0].name}}</text>
-            <text class="ps">{{players[0].score}}分</text>
-            <view class="rpill {{players[0].rolePillClass}}" wx:if="{{players[0].rolePill}}">{{players[0].rolePill}}</view>
+      <!-- 右家：AI一 -->
+      <view class="opponent-seat seat-right {{players[1].active ? 'seat-active' : ''}}">
+        <view class="player-badge player-badge-side">
+          <view class="turn-indicator" wx:if="{{players[1].active}}"></view>
+          <text class="player-name">{{players[1].name}}</text>
+          <text class="player-score">{{players[1].score}}分</text>
+          <text class="card-count">{{players[1].handCount}}张</text>
+          <text class="role-pill {{players[1].rolePillClass}}" wx:if="{{players[1].rolePill}}">{{players[1].rolePill}}</text>
+        </view>
+        <view class="opponent-hand hand-side hand-right" aria-hidden="true">
+          <view class="back-slot back-slot-side" wx:for="{{players[1].handCards}}" wx:key="uid">
+            <playing-card size="small" orientation="landscape" faceUp="{{false}}" />
           </view>
-          <view id="action-bar" wx:if="{{showActionBar}}">
-            <button class="btn btn-ghost btn-sm" bindtap="doHint">提示</button>
-            <button class="btn btn-primary btn-sm" bindtap="doPlay">出牌</button>
+        </view>
+      </view>
+
+      <!-- 玩家区 -->
+      <view id="human-zone" class="{{canSelectCards ? 'human-active' : ''}}">
+        <view id="human-toolbar">
+          <view class="player-badge human-badge {{players[0].active ? 'badge-active' : ''}}">
+            <view class="turn-indicator" wx:if="{{players[0].active}}"></view>
+            <text class="player-name">你</text>
+            <text class="player-score">{{players[0].score}}分</text>
+            <text class="card-count">{{players[0].handCount}}张</text>
+            <text class="role-pill {{players[0].rolePillClass}}" wx:if="{{players[0].rolePill}}">{{players[0].rolePill}}</text>
+          </view>
+
+          <view class="hand-instruction">
+            <text class="selection-count {{selectedCount > 0 ? 'has-selection' : ''}}">已选 {{selectedCount}} 张</text>
+            <text class="gesture-hint">{{canSelectCards ? '点牌选择 · 左右滑动查看更多' : '等待其他玩家出牌'}}</text>
+          </view>
+
+          <view id="action-bar" class="{{showActionBar ? 'action-visible' : ''}}">
+            <button class="btn btn-ghost action-btn" disabled="{{!showActionBar}}" bindtap="doHint">提示</button>
+            <button class="btn btn-primary action-btn" disabled="{{!showActionBar}}" bindtap="doPlay">出牌</button>
           </view>
         </view>
 
-        <!-- 手牌滚动 -->
-        <scroll-view id="hand-scroll" class="{{handShake ? 'shake' : ''}}" scroll-x enhanced show-scrollbar="{{false}}">
-          <view id="hand-bottom">
-            <playing-card wx:for="{{myHand}}" wx:key="uid" size="medium" orientation="portrait" faceUp="{{true}}" card="{{item}}" selected="{{item.selected}}" hintHighlight="{{item.hintHighlight}}" bind:tap="onCardTap" data-uid="{{item.uid}}" />
+        <scroll-view
+          id="hand-scroll"
+          class="{{handShake ? 'shake' : ''}} {{canSelectCards ? 'hand-enabled' : 'hand-locked'}}"
+          scroll-x
+          enable-flex
+          bounces="{{true}}"
+          show-scrollbar="{{false}}"
+          aria-label="我的手牌，可左右滑动"
+        >
+          <view id="hand-track">
+            <view
+              wx:for="{{myHand}}"
+              wx:key="uid"
+              class="hand-card-slot {{item.selected ? 'selected' : ''}}"
+              style="z-index:{{item.zIndex}}"
+              data-uid="{{item.uid}}"
+              catchtap="onCardTap"
+              hover-class="hand-card-pressed"
+              hover-stay-time="80"
+              aria-role="button"
+              aria-label="{{item.ariaLabel}}{{item.selected ? '，已选中' : ''}}"
+            >
+              <playing-card
+                size="medium"
+                orientation="portrait"
+                faceUp="{{true}}"
+                card="{{item}}"
+                selected="{{item.selected}}"
+                hintHighlight="{{item.hintHighlight}}"
+              />
+            </view>
+            <view class="hand-end-space"></view>
           </view>
         </scroll-view>
-      </block>
-
-      <!-- ═══════════ 竖屏布局（原始） ═══════════ -->
-      <block wx:else>
-        <!-- 顶位：AI二 -->
-        <view id="z-top">
-          <view class="ptag {{players[2].active ? 'active' : ''}}">
-            <view class="tdot" wx:if="{{players[2].active}}"></view>
-            <text class="pn">{{players[2].name}}</text>
-            <text class="ps">{{players[2].score}}分</text>
-            <view class="rpill {{players[2].rolePillClass}}" wx:if="{{players[2].rolePill}}">{{players[2].rolePill}}</view>
-          </view>
-          <view class="hcnt">{{players[2].handCount}}张</view>
-          <view id="hand-top">
-            <playing-card wx:for="{{players[2].handCards}}" wx:key="uid" size="small" orientation="portrait" faceUp="{{false}}" />
-          </view>
-        </view>
-
-        <view id="mid-row">
-          <view id="z-left">
-            <view class="ptag {{players[3].active ? 'active' : ''}}">
-              <view class="tdot" wx:if="{{players[3].active}}"></view>
-              <text class="pn">{{players[3].name}}</text>
-              <text class="ps">{{players[3].score}}分</text>
-              <view class="rpill {{players[3].rolePillClass}}" wx:if="{{players[3].rolePill}}">{{players[3].rolePill}}</view>
-            </view>
-            <view class="hcnt">{{players[3].handCount}}张</view>
-            <view id="hand-left">
-              <playing-card wx:for="{{players[3].handCards}}" wx:key="uid" size="small" orientation="landscape" faceUp="{{false}}" />
-            </view>
-          </view>
-
-          <view id="tcenter">
-            <view id="statusbar">{{statusText}}</view>
-            <view id="round-plays" wx:if="{{subPlays.length > 0}}">
-              <block wx:for="{{subPlays}}" wx:key="pos">
-                <view class="rplay {{item.pos}} {{subWinner === item.seat ? 'win-hl' : ''}}">
-                  <view class="rplay-meta">{{players[item.seat].name}}</view>
-                  <view class="rplay-pile">
-                    <playing-card wx:for="{{item.cards}}" wx:for-item="c" wx:key="uid" size="medium" orientation="portrait" faceUp="{{true}}" card="{{c}}" />
-                  </view>
-                </view>
-              </block>
-            </view>
-            <view id="shout-panel" wx:if="{{showShoutPanel}}">
-              <view class="shout-lbl">你有10，可以喊副主（喊后本花色成为主牌）</view>
-              <view class="shout-cd" wx:if="{{showCountdown}}">{{countdownText}}</view>
-              <view id="shout-btns">
-                <button wx:for="{{shoutSuits}}" wx:key="suit" class="btn btn-ghost btn-sm" bindtap="humanShout" data-suit="{{item.suit}}">{{item.suit}} {{item.name}}</button>
-              </view>
-            </view>
-            <view id="countdown-bar" wx:if="{{showCountdown && !showShoutPanel}}">{{countdownText}}</view>
-            <view id="rev-panel" wx:if="{{showRevPanel}}">
-              <text class="fl">反牌：</text>
-              <button wx:for="{{revOptions}}" wx:key="key" class="btn {{item.key === 'pass' ? 'btn-red' : 'btn-ghost'}} btn-sm" disabled="{{item.disabled}}" bindtap="humanRev" data-key="{{item.key}}">{{item.label}}</button>
-            </view>
-          </view>
-
-          <view id="z-right">
-            <view class="ptag {{players[1].active ? 'active' : ''}}">
-              <view class="tdot" wx:if="{{players[1].active}}"></view>
-              <text class="pn">{{players[1].name}}</text>
-              <text class="ps">{{players[1].score}}分</text>
-              <view class="rpill {{players[1].rolePillClass}}" wx:if="{{players[1].rolePill}}">{{players[1].rolePill}}</view>
-            </view>
-            <view class="hcnt">{{players[1].handCount}}张</view>
-            <view id="hand-right">
-              <playing-card wx:for="{{players[1].handCards}}" wx:key="uid" size="small" orientation="landscape" faceUp="{{false}}" />
-            </view>
-          </view>
-        </view>
-
-        <view id="z-bottom">
-          <view class="ptag {{players[0].active ? 'active' : ''}}" style="margin-bottom:8rpx">
-            <view class="tdot" wx:if="{{players[0].active}}"></view>
-            <text class="pn">{{players[0].name}}</text>
-            <text class="ps">{{players[0].score}}分</text>
-            <view class="rpill {{players[0].rolePillClass}}" wx:if="{{players[0].rolePill}}">{{players[0].rolePill}}</view>
-          </view>
-          <view id="action-bar" wx:if="{{showActionBar}}">
-            <button class="btn btn-ghost" bindtap="doHint">提示</button>
-            <button class="btn btn-primary" bindtap="doPlay">出牌</button>
-          </view>
-          <scroll-view id="hand-scroll" class="{{handShake ? 'shake' : ''}}" scroll-x enhanced show-scrollbar="{{false}}">
-            <view id="hand-bottom">
-              <playing-card wx:for="{{myHand}}" wx:key="uid" size="large" orientation="portrait" faceUp="{{true}}" card="{{item}}" selected="{{item.selected}}" hintHighlight="{{item.hintHighlight}}" bind:tap="onCardTap" data-uid="{{item.uid}}" />
-            </view>
-          </scroll-view>
-        </view>
-      </block>
+      </view>
     </view>
   </view>
 
   <!-- ═══════════ 规则弹窗 ═══════════ -->
   <view id="rules-lay" wx:if="{{showRules}}">
     <view class="ebox rules-box">
-      <view class="etitle" style="color:var(--gold)">规则说明</view>
+      <view class="etitle rules-title">规则说明</view>
       <scroll-view scroll-y class="rules-scroll">
         <view class="rs"><text class="rh">牌组</text>两副牌去掉 3/4/6，共 84 张，总分 240 分（5 = 5分，10/K/王牌 = 10分）</view>
-        <view class="rs"><text class="rh">主牌</text>大王 > 小王 > 所有10 > 所有2 > 副主花色牌。拿到 10 可喊该花色为副主（10/2 本来就在主牌中）</view>
-        <view class="rs"><text class="rh">反牌</text>喊牌后按座位顺序，可用 10对（花色更高级）或王对反牌，王对最大；反牌者首出必须带出该对子</view>
+        <view class="rs"><text class="rh">主牌</text>大王 &gt; 小王 &gt; 所有10 &gt; 所有2 &gt; 副主花色牌。拿到 10 可喊该花色为副主</view>
+        <view class="rs"><text class="rh">反牌</text>喊牌后按座位顺序，可用 10对或王对反牌；反牌者首出必须带出该对子</view>
         <view class="rs"><text class="rh">牌型</text>单张、对子（两张完全相同的牌）、连队（2 对及以上连续对子）</view>
-        <view class="rs"><text class="rh">出牌</text>领出定牌型；其余人须跟同花色同牌型，无同花色可出主牌压，或填牌（有非分值牌时不能主动填分值牌）</view>
-        <view class="rs"><text class="rh">胜负</text>每局结束后各人得分减 60 计入累计账，牌打空后结算，累计最高者胜</view>
+        <view class="rs"><text class="rh">出牌</text>领出定牌型；其余人须跟同花色同牌型，无同花色可出主牌压或填牌</view>
+        <view class="rs"><text class="rh">胜负</text>每局结束后各人得分减 60 计入累计账，牌打空后结算</view>
       </scroll-view>
       <view class="eacts">
         <button class="btn btn-primary" bindtap="hideRules">知道了</button>
@@ -250,7 +227,7 @@
     <view class="ebox">
       <view class="eemoji">{{endEmoji}}</view>
       <view class="etitle {{endTitleClass}}">{{endTitle}}</view>
-      <view style="font-size:20rpx;color:var(--t2);margin-top:6rpx">{{endSub}}</view>
+      <view class="end-sub">{{endSub}}</view>
       <view class="stbl">
         <view class="stbl-head">
           <text class="th">玩家</text>
@@ -268,10 +245,10 @@
       <view class="eacts">
         <button class="btn btn-gold" bindtap="nextRound">再来一局</button>
         <button class="btn btn-ghost" bindtap="backLobby">返回大厅</button>
-        <button class="btn btn-ghost" bindtap="doReview" wx:if="{{!reviewText}}">{{reviewLoading ? '复盘分析中...' : 'AI 复盘'}}</button>
+        <button class="btn btn-ghost" bindtap="doReview" disabled="{{reviewLoading}}" wx:if="{{!reviewText}}">{{reviewLoading ? '复盘分析中…' : 'AI 复盘'}}</button>
       </view>
       <view class="review-box" wx:if="{{reviewText}}">
-        <view class="review-title">🤖 AI 复盘点评</view>
+        <view class="review-title">AI 复盘点评</view>
         <scroll-view scroll-y class="review-scroll"><text>{{reviewText}}</text></scroll-view>
       </view>
     </view>

@@ -1,0 +1,222 @@
+/**
+ * core/rules — 出牌合法性校验、比较与提示
+ * 纯函数，不改动入参。validatePlay 通过 seat 参数指定玩家（人类与 AI 通用）。
+ */
+
+const { cardScore, cardCat, cardRank, REV_ORDER } = require('./card');
+const { findPairs, findAllSeqs, getPlayType, pickFillN, padToNWithSame, dedupPlays } = require('./hand');
+
+/**
+ * 反牌等级比较：key 是否高于 cur
+ */
+function revBeats(k, cur) {
+  return REV_ORDER.indexOf(k) > (cur ? REV_ORDER.indexOf(cur) : -1);
+}
+
+/**
+ * 反牌对应的对子（从手牌中找出）
+ */
+function getRevPairCards(hand, key) {
+  if (key === 'bigjoker') return findPairs(hand.filter(c => c.joker && c.jokerType === 'big'))[0] || null;
+  if (key === 'smalljoker') return findPairs(hand.filter(c => c.joker && c.jokerType === 'small'))[0] || null;
+  return findPairs(hand.filter(c => !c.joker && c.rank === '10' && c.suit === key))[0] || null;
+}
+
+/**
+ * 两手牌比较（必须同为合法牌型）：
+ * 返回 >0 表示 A 赢，<0 表示 B 赢，0 平（先出者胜由 orderIdx 决定）。
+ */
+function comparePlay(cardsA, idxA, cardsB, idxB, roundCat, roundType, sub) {
+  const ta = getPlayType(cardsA, sub);
+  const tb = getPlayType(cardsB, sub);
+  const rt = roundType;
+
+  const aMatch = ta.type !== 'fill' && ta.type === rt.type && ta.len === rt.len;
+  const bMatch = tb.type !== 'fill' && tb.type === rt.type && tb.len === rt.len;
+  if (aMatch && !bMatch) return 1;
+  if (!aMatch && bMatch) return -1;
+  if (!aMatch && !bMatch) return idxB - idxA;
+
+  const cScore = cat => (cat === 'main' ? 2 : cat === roundCat ? 1 : 0);
+  const ca = cScore(ta.cat);
+  const cb = cScore(tb.cat);
+  if (ca !== cb) return ca - cb;
+
+  if (ta.rank !== tb.rank) return ta.rank - tb.rank;
+
+  return idxB - idxA;
+}
+
+/**
+ * 出牌合法性校验。
+ * @param cards  要出的牌
+ * @param G      游戏状态（需含 sub/roundCat/roundType/roundBestRank/roundBestCatScore/mustLeadPair/hands）
+ * @param seat   出牌座位（0=人类）
+ * @param isLeader 该座位是否本轮领出
+ * @returns null 表示合法，否则返回错误文案
+ */
+function validatePlay(cards, G, seat, isLeader) {
+  if (!cards || !cards.length) return '请先选牌';
+  const t = getPlayType(cards, G.sub);
+  if (!t) return '无效牌型';
+
+  if (isLeader) {
+    if (G.mustLeadPair) {
+      const pair = getRevPairCards(G.hands[seat], G.mustLeadPair);
+      if (pair && !pair.every(c => cards.find(x => x.uid === c.uid)))
+        return '首出必须包含反牌对子';
+    }
+    return null;
+  }
+
+  const n = G.roundType.len * (G.roundType.type === 'single' ? 1 : 2);
+  const hand = G.hands[seat];
+
+  if (hand.length < n) {
+    // 手牌不足本轮要求张数：必须全出（不再要求补足，避免无解死锁）
+    if (cards.length !== hand.length) return `手牌不足${n}张，需全出`;
+    return null;
+  }
+
+  if (cards.length !== n) return `必须出${n}张`;
+
+  const rt = G.roundType;
+
+  const sameCountInHand = hand.filter(c => cardCat(c, G.sub) === G.roundCat).length;
+  const mySame = cards.filter(c => cardCat(c, G.sub) === G.roundCat).length;
+  const allSameSuit = mySame === cards.length;
+
+  if (!allSameSuit) {
+    const remainingHand = hand.filter(c => !cards.find(x => x.uid === c.uid));
+    const remainingSame = remainingHand.filter(c => cardCat(c, G.sub) === G.roundCat).length;
+    if (remainingSame > 0) {
+      if (sameCountInHand >= n) return '有同花色牌，必须出同花色牌';
+      // 同花色不足 n 张：允许用其他花色补齐，但必须出完全部同花色
+      if (mySame !== sameCountInHand) return '同花色不足，需出完全部同花色牌';
+    }
+
+    // 主牌是「出主」而非垫牌：垫牌限制只约束真正的副牌垫牌，主牌可自由出（含分值主牌）
+    // 防死锁：只有当手中有足量可替换的非分值垫牌时才禁止出分值垫牌
+    // （对子跟牌时，单张非分值牌不能构成替代，须按「分值垫牌数 ≤ 可用非分值牌数」判断）
+    const isFill = c => {
+      const cat = cardCat(c, G.sub);
+      return cat !== G.roundCat && cat !== 'main';
+    };
+    const notSuit = hand.filter(isFill);
+    const nsFillInHand = notSuit.filter(c => cardScore(c) === 0);
+    const fillCards = cards.filter(isFill);
+    const scoreFill = fillCards.filter(c => cardScore(c) > 0);
+    const nsAvailable = nsFillInHand.filter(c => !cards.find(x => x.uid === c.uid));
+    if (scoreFill.length > 0 && nsAvailable.length >= scoreFill.length)
+      return '有非分值牌，填牌不能出分值牌';
+    return null;
+  }
+
+  if (rt.type === 'pair') {
+    const sameSuitInHand = hand.filter(c => cardCat(c, G.sub) === G.roundCat);
+    const allPairsInHand = findPairs(sameSuitInHand);
+
+    if (allPairsInHand.length === 0) return null;
+
+    const pairsNeeded = rt.len;
+
+    if (allPairsInHand.length <= pairsNeeded) {
+      const missingPair = allPairsInHand.some(p => !p.every(c => cards.find(x => x.uid === c.uid)));
+      if (missingPair) return '同花色对子不足，需将所有同花色对子全部出完';
+      // 对子全部出完后允许散出（不再强制成连队），否则该玩家无牌可出
+      return null;
+    }
+    if (t.type !== 'pair' || t.len !== pairsNeeded)
+      return `有${allPairsInHand.length}对同花色牌，必须出其中${pairsNeeded}对`;
+  }
+
+  // 跟同花色（含主牌）单张/对子：压不过当前最大、且存在同牌型的非分值替代出法时，不能主动出分值牌
+  // 替代必须满足本轮牌型要求（对子跟牌时，单张非分值牌不算替代），否则会造成无牌可出的死锁
+  const sameSuitCards = hand.filter(c => cardCat(c, G.sub) === G.roundCat);
+  let altExists = false;
+  if (rt.type === 'single') {
+    altExists = sameSuitCards.some(c => cardScore(c) === 0);
+  } else if (rt.type === 'pair') {
+    const altPlays = rt.len === 1
+      ? findPairs(sameSuitCards)
+      : findAllSeqs(sameSuitCards, rt.len, G.sub).map(s => s.play);
+    altExists = altPlays.some(p => p.every(c => cardScore(c) === 0));
+  }
+  if (altExists && cards.some(c => cardScore(c) > 0)) {
+    const myCS = (t.cat === 'main' ? 2 : t.cat === G.roundCat ? 1 : 0);
+    const beatsBest = t.type === rt.type && t.len === rt.len &&
+      (myCS > G.roundBestCatScore || (myCS === G.roundBestCatScore && t.rank > G.roundBestRank));
+    if (!beatsBest) return '有非分值同花色牌，不能主动填分';
+  }
+
+  return null;
+}
+
+/**
+ * 提示构建：返回人类当前所有合法（且尽量合理）的出牌组合。
+ * @param hand     人类手牌
+ * @param G        游戏状态（人类座位 0）
+ * @param isLeader 人类是否本轮领出
+ */
+function buildHints(hand, G, isLeader) {
+  const r = [];
+  if (isLeader || !G.roundType) {
+    for (const c of hand) r.push([c]);
+    for (const p of findPairs(hand)) r.push(p);
+    for (let len = 2; len <= 10; len++)
+      for (const s of findAllSeqs(hand, len, G.sub)) r.push(s.play);
+    // 首出必须包含反牌对子
+    if (isLeader && G.mustLeadPair) {
+      const pair = getRevPairCards(hand, G.mustLeadPair);
+      if (pair) return dedupPlays(r.filter(h => pair.every(c => h.indexOf(c) >= 0)));
+    }
+    return dedupPlays(r);
+  }
+
+  const n = G.roundType.len * (G.roundType.type === 'single' ? 1 : 2);
+  if (hand.length < n) return [hand.slice()];
+  const same = hand.filter(c => cardCat(c, G.sub) === G.roundCat);
+  if (G.roundType.type === 'single') {
+    for (const c of same.length ? same : hand) r.push([c]);
+  } else if (G.roundType.type === 'pair') {
+    const pool = same.length ? same : hand;
+    if (G.roundType.len === 1) {
+      for (const p of findPairs(pool)) r.push(p);
+      // 全非分值散出（对子跟牌时允许出两张非对子垫牌）
+      const nsPool = pool.filter(c => cardScore(c) === 0);
+      if (nsPool.length >= n) r.push(pickFillN(nsPool, n, G.sub));
+    } else {
+      for (const s of findAllSeqs(pool, G.roundType.len, G.sub)) r.push(s.play);
+      // 散出：同花色对子数不超过连队要求时，出全部对子 + 同花色优先补齐
+      const allP = findPairs(pool);
+      if (allP.length && allP.length <= G.roundType.len) {
+        let combo = [];
+        const seenU = {};
+        for (const p of allP) for (const cc of p)
+          if (!seenU[cc.uid]) { seenU[cc.uid] = 1; combo.push(cc); }
+        combo = padToNWithSame(combo, hand, n, G.roundCat, G.sub);
+        if (combo.length === n) r.push(combo);
+      }
+    }
+    if (!r.length) {
+      // 无成型组合：出同花色（优先非分值）+ 补齐，保证满足张数要求
+      r.push(padToNWithSame(pickFillN(pool, Math.min(pool.length, n), G.sub), hand, n, G.roundCat, G.sub));
+    }
+  }
+  if (!r.length) r.push(padToNWithSame([], hand, n, G.roundCat, G.sub));
+
+  // 用与出牌一致的校验过滤，保证提示全部可出
+  const g2 = { ...G, hands: G.hands.slice() };
+  g2.hands[0] = hand;
+  const valid = r.filter(h => h.length === n && !validatePlay(h, g2, 0, false));
+  if (valid.length) return dedupPlays(valid);
+  return dedupPlays(r.slice(0, 1));
+}
+
+module.exports = {
+  revBeats,
+  getRevPairCards,
+  comparePlay,
+  validatePlay,
+  buildHints,
+};

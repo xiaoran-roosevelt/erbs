@@ -1,6 +1,16 @@
 {
   "description": "二百四 - 四人捡分扑克牌游戏",
-  "packOptions": { "ignore": [] },
+  "packOptions": {
+    "ignore": [
+      { "type": "folder", "value": "tests" },
+      { "type": "folder", "value": "tools" },
+      { "type": "folder", "value": ".claude" },
+      { "type": "folder", "value": ".git" },
+      { "type": "file", "value": "package.json" },
+      { "type": "file", "value": "CLAUDE.md" },
+      { "type": "file", "value": ".gitignore" }
+    ]
+  },
   "setting": {
     "urlCheck": true,
     "es6": true,

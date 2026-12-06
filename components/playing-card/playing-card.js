@@ -28,11 +28,5 @@ Component({
         isRed
       });
     }
-  },
-
-  methods: {
-    onTap() {
-      this.triggerEvent('tap', { card: this.properties.card });
-    }
   }
 });

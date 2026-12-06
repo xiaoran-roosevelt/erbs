@@ -1,21 +1,36 @@
 /**
- * 二百四 — 游戏主页面逻辑
- * 移植自原 HTML 版本的模块 11-20
+ * pages/game — 视图层
+ * 职责：订阅引擎事件 → 同步展示数据 → 控制游戏节奏（发牌间隔/AI 拟人延迟/倒计时）。
+ * 所有游戏规则与流程判断都在 engine/ 与 core/ 中，本文件不含规则逻辑。
  */
 
-var GLogic = require('../../utils/game-logic');
-var Audio = require('../../utils/audio');
+const { GameEngine } = require('../../engine/game-engine');
+const ai = require('../../engine/ai-player');
+// 注意：小程序模块系统不支持目录 require（无 Node 的 index.js 解析），必须写全路径
+const { buildHints, revBeats, findPairs, totalScore, PNAME } = require('../../core/index.js');
+const Audio = require('../../utils/audio');
+
+const SEAT_POS = { 0: 'rp-bottom', 1: 'rp-right', 2: 'rp-top', 3: 'rp-left' };
 
 function defaultPlayers() {
   return [
-    { name: '你',   score: 0, handCount: 0, active: false, rolePill: '', rolePillClass: '', handCards: [] },
+    { name: '你', score: 0, handCount: 0, active: false, rolePill: '', rolePillClass: '', handCards: [] },
     { name: 'AI一', score: 0, handCount: 0, active: false, rolePill: '', rolePillClass: '', handCards: [] },
     { name: 'AI二', score: 0, handCount: 0, active: false, rolePill: '', rolePillClass: '', handCards: [] },
     { name: 'AI三', score: 0, handCount: 0, active: false, rolePill: '', rolePillClass: '', handCards: [] },
   ];
 }
 
-var SEAT_POS = { 0: 'rp-bottom', 1: 'rp-right', 2: 'rp-top', 3: 'rp-left' };
+// 计时器键名
+const T_DEAL = 'deal';         // 发牌链
+const T_SHOUT = 'shout';       // AI 发牌中喊牌延迟
+const T_CD = 'countdown';      // 喊牌倒计时
+const T_REV = 'reverse';       // AI 反牌延迟
+const T_AI = 'aiPlay';         // AI 出牌延迟
+const T_TRICK = 'trick';       // 轮间展示
+const T_PLAY = 'playStart';    // 反牌结束到开局
+const T_SHAKE = 'shake';       // 抖动复位
+const T_TOAST = 'toast_' + Math.random().toString(36).slice(2); // toast 前缀
 
 Page({
   data: {
@@ -47,9 +62,12 @@ Page({
       { key: 'pass', label: '过', disabled: false },
     ],
     showActionBar: false,
+    canSelectCards: false,
+    selectedCount: 0,
 
     subPlays: [],
     subWinner: -1,
+    roundScore: 0,
     toasts: [],
 
     showEndScreen: false,
@@ -67,38 +85,50 @@ Page({
   },
 
   // ━━━ 内部状态 ━━━
-  G: null,
+  engine: null,
   cumScores: [0, 0, 0, 0],
-  roundNum: 0,
   sel: [],
   hintList: [],
   hintIdx: 0,
-  dealTimer: null,
-  cdTimer: null,
+  timers: {},
   toastId: 0,
-  recap: null,
   reviewApi: '',
+  _lastBlockedTap: 0,
+
+  // ══════════════════════════════════════════
+  //  生命周期
+  // ══════════════════════════════════════════
 
   onLoad: function () {
     Audio.initMuted();
     try { this.reviewApi = wx.getStorageSync('erbs_review_api') || ''; } catch (e) {}
     this.setData({ muted: Audio.getMuted() });
-    this.G = this._makeG();
+    this.engine = new GameEngine({ highScoreSeat: 0 });
+    this._bindEngine();
     this._detectOrientation();
   },
 
   onHide: function () {
-    // 不清除发牌计时器，避免打断发牌链
-    if (this.cdTimer) { clearTimeout(this.cdTimer); this.cdTimer = null; }
+    // 保留发牌链计时器，避免切后台打断发牌；其余节奏计时器全部清理
+    this._clearTimer(T_SHOUT);
+    this._clearTimer(T_CD);
+    this._clearTimer(T_REV);
+    this._clearTimer(T_AI);
+    this._clearTimer(T_TRICK);
+    this._clearTimer(T_PLAY);
   },
 
   onShow: function () {
-    // 如果发牌中断（切后台回来），恢复发牌
-    if (this.G && this.G.phase === 'deal' && !this.dealTimer) {
-      console.log('[onShow] 恢复发牌, dealIdx=' + this.G.dealIdx);
-      var self = this;
-      this.dealTimer = setTimeout(function () { self.doDeals(); }, 90);
+    if (this.engine && this.engine.phase === 'deal' && !this.timers[T_DEAL]) {
+      console.log('[onShow] 恢复发牌, dealIdx=' + this.engine.G.dealIdx);
+      this._dealLoop();
     }
+  },
+
+  onUnload: function () {
+    this._clearAllTimers();
+    this.engine.removeAllListeners();
+    Audio.disposePool();
   },
 
   onResize: function (res) {
@@ -110,181 +140,264 @@ Page({
     this.setData({ isLandscape: info.windowWidth > info.windowHeight });
   },
 
-  onUnload: function () {
-    this._clearTimers();
-    Audio.disposePool();
+  // ══════════════════════════════════════════
+  //  计时器管理
+  // ══════════════════════════════════════════
+
+  _setTimer: function (key, fn, ms) {
+    this._clearTimer(key);
+    this.timers[key] = setTimeout(fn, ms);
   },
 
-  _clearTimers: function () {
-    if (this.dealTimer) { clearTimeout(this.dealTimer); this.dealTimer = null; }
-    if (this.cdTimer) { clearTimeout(this.cdTimer); this.cdTimer = null; }
+  _clearTimer: function (key) {
+    if (this.timers[key]) {
+      clearTimeout(this.timers[key]);
+      delete this.timers[key];
+    }
   },
 
-  _makeG: function () {
-    return {
-      phase: 'lobby', deck: [],
-      hands: [[], [], [], []],
-      sub: null, shouter: -1,
-      revBest: null, revWinner: -1,
-      revPhaseStep: 0, revOtherArr: [], revOtherIdx: 0,
-      mustLeadPair: null, firstSeat: 0,
-      leader: -1, turnOrder: [], turnIdx: 0,
-      roundCat: null, roundType: null,
-      roundBestRank: -1, roundBestCatScore: -1,
-      isLeader: false,
-      subPlays: {}, subPlayCount: 0,
-      scores: [0, 0, 0, 0],
-      dealIdx: 0, dealSeat: 0,
-      highScore: 0,
-    };
+  _clearAllTimers: function () {
+    for (const k in this.timers) {
+      clearTimeout(this.timers[k]);
+    }
+    this.timers = {};
   },
 
   // ══════════════════════════════════════════
-  //  游戏入口
+  //  引擎事件绑定（规则状态 → 展示数据）
+  // ══════════════════════════════════════════
+
+  _bindEngine: function () {
+    var engine = this.engine;
+    var self = this;
+
+    engine.on('round-start', function (ev) {
+      self.setData({
+        phase: 'deal',
+        roundNum: ev.round,
+        subSuitDisplay: '正主',
+        subSuitGold: false,
+        humanScore: 0,
+        cumScore: self.cumScores[0],
+        cumScoreText: self._fmtDelta(self.cumScores[0]),
+        statusText: '发牌中...',
+        players: defaultPlayers(),
+        myHand: [],
+        showShoutPanel: false,
+        showCountdown: false,
+        showRevPanel: false,
+        showActionBar: false,
+        canSelectCards: false,
+        selectedCount: 0,
+        subPlays: [],
+        subWinner: -1,
+        roundScore: 0,
+        toasts: [],
+        showEndScreen: false,
+        reviewText: '',
+        reviewLoading: false,
+      });
+    });
+
+    engine.on('deal-card', function (ev) {
+      self._onDealCard(ev);
+    });
+
+    engine.on('deal-done', function (ev) {
+      self._syncAllHands();
+      if (ev.shouter < 0) self._startShoutCountdown();
+    });
+
+    engine.on('shout', function (ev) {
+      var G = engine.G;
+      self.setData({ subSuitDisplay: ev.suit, subSuitGold: true, showShoutPanel: false, showCountdown: false });
+      self._clearTimer(T_CD);
+      self._showRolePill(ev.seat, '喊牌', 'rp-shout');
+      self.toast(PNAME[ev.seat] + ' 喊了 ' + ev.suit + ' 副主！', 2200, 'tgold');
+      Audio.SFX.shout();
+      self.setData({ statusText: '进入反牌阶段，' + PNAME[ev.seat] + ' 喊牌' });
+    });
+
+    engine.on('shout-phase-done', function () {
+      self.toast('打正主！', 1800, 'tgold');
+      Audio.SFX.shout();
+    });
+
+    engine.on('reverse-turn', function (ev) {
+      if (ev.seat === 0) {
+        self._showRevPanel();
+      } else {
+        self.setData({ statusText: PNAME[ev.seat] + ' 考虑反牌...' });
+        self._setTimer(T_REV, function () { self._aiRevStep(ev.seat); }, 500 + Math.random() * 500);
+      }
+    });
+
+    engine.on('reverse', function (ev) {
+      var G = engine.G;
+      self.setData({
+        subSuitDisplay: ev.isJoker ? '正主' : ev.key,
+        subSuitGold: !ev.isJoker,
+      });
+      self._syncAllHands();
+      self._showRolePill(ev.seat, '反牌', 'rp-rev');
+      self.toast(ev.isJoker ? PNAME[ev.seat] + ' 打正主！' : PNAME[ev.seat] + ' 反了' + ev.key + '10！', 1800, 'tgold');
+      Audio.SFX.shout();
+    });
+
+    engine.on('reverse-done', function (ev) {
+      var G = engine.G;
+      self.setData({
+        showRevPanel: false,
+        statusText: ev.sub ? '副主：' + ev.sub + ' · ' + PNAME[ev.revWinner] + ' 首出'
+                           : '打正主 · ' + PNAME[ev.revWinner] + ' 首出',
+      });
+      self._setTimer(T_PLAY, function () { self.engine.startPlay(); }, 600);
+    });
+
+    engine.on('trick-begin', function (ev) {
+      var G = engine.G;
+      self.setData({
+        subPlays: [],
+        subWinner: -1,
+        roundScore: 0,
+        selectedCount: 0,
+        canSelectCards: false,
+        showActionBar: false,
+      });
+      self.sel = [];
+      self.hintList = [];
+      self.hintIdx = 0;
+      self._setActiveDot(ev.leader);
+      self.setData({ statusText: PNAME[ev.leader] + ' 首出' });
+    });
+
+    engine.on('turn', function (ev) {
+      self._setActiveDot(ev.seat);
+      if (ev.seat === 0) {
+        self._humanPlayTurn(ev.isLeader);
+      } else {
+        self.setData({
+          statusText: PNAME[ev.seat] + ' 出牌中...',
+          showActionBar: false,
+          canSelectCards: false,
+        });
+        self._setTimer(T_AI, function () { self._aiPlayStep(ev.seat, ev.isLeader); }, 600 + Math.random() * 500);
+      }
+    });
+
+    engine.on('play', function (ev) {
+      Audio.SFX.play();
+      self._updateHandDisplay(ev.seat);
+      self._showSubPlay(ev.seat, ev.cards);
+      if (ev.seat === 0) {
+        self.sel = [];
+        self.hintList = [];
+        self.hintIdx = 0;
+        self.setData({ showActionBar: false, canSelectCards: false, selectedCount: 0 });
+      }
+    });
+
+    engine.on('trick-end', function (ev) {
+      if (ev.gained > 0) Audio.SFX.score();
+      self._updateScoreUI();
+      self.setData({ subWinner: ev.winner });
+      var scoreMsg = ev.gained > 0 ? ' +' + ev.gained + '分' : '';
+      self.toast(PNAME[ev.winner] + ' 赢得本轮' + scoreMsg, 1600, ev.gained > 0 ? 'tgold' : '');
+      self._setTimer(T_TRICK, function () { self.engine.nextTrick(); }, 1400);
+    });
+
+    engine.on('round-end', function (ev) {
+      self._clearTimer(T_AI);
+      self._clearTimer(T_TRICK);
+      self.setData({ phase: 'end', canSelectCards: false, showActionBar: false, selectedCount: 0 });
+      for (var i = 0; i < 4; i++) self.cumScores[i] += ev.deltas[i];
+      self._showEndScreen(ev);
+    });
+  },
+
+  // ══════════════════════════════════════════
+  //  游戏入口与发牌节奏
   // ══════════════════════════════════════════
 
   startGame: function () {
     this.setData({ phase: 'game' });
-    this.G = this._makeG();
     this.cumScores = [0, 0, 0, 0];
-    this.roundNum = 0;
     this.sel = [];
     this.hintList = [];
     this.hintIdx = 0;
-    this._clearTimers();
-    this.newRound();
+    this._clearAllTimers();
+    this.engine.highScoreSeat = 0;
+    this.engine.round = 0;
+    this.engine.startRound();
+    this._dealLoop();
   },
 
-  newRound: function () {
-    this._clearTimers();
-    this.roundNum++;
-    var deck = GLogic.shuffle(GLogic.makeDeck());
-
-    Object.assign(this.G, {
-      phase: 'deal', deck: deck,
-      hands: [[], [], [], []],
-      sub: null, shouter: -1,
-      revBest: null, revWinner: -1,
-      revPhaseStep: 0, revOtherArr: [], revOtherIdx: 0,
-      mustLeadPair: null,
-      firstSeat: this.G.highScore || 0,
-      leader: -1, turnOrder: [], turnIdx: 0,
-      roundCat: null, roundType: null,
-      roundBestRank: -1, roundBestCatScore: -1,
-      isLeader: false,
-      subPlays: {}, subPlayCount: 0,
-      scores: [0, 0, 0, 0],
-      dealIdx: 0,
-      dealSeat: this.G.highScore || 0,
-    });
-
-    this.sel = []; this.hintList = []; this.hintIdx = 0;
-    this.recap = { round: this.roundNum, events: [] };
-
-    this.setData({
-      phase: 'deal',
-      roundNum: this.roundNum,
-      subSuitDisplay: '正主',
-      subSuitGold: false,
-      humanScore: 0,
-      cumScore: this.cumScores[0],
-      cumScoreText: this._fmtDelta(this.cumScores[0]),
-      statusText: '发牌中...',
-      players: defaultPlayers(),
-      myHand: [],
-      showShoutPanel: false,
-      showCountdown: false,
-      showRevPanel: false,
-      showActionBar: false,
-      subPlays: [],
-      subWinner: -1,
-      toasts: [],
-      showEndScreen: false,
-      reviewText: '',
-      reviewLoading: false,
-    });
-
-    this.doDeals();
-  },
-
-  // ══════════════════════════════════════════
-  //  发牌阶段
-  // ══════════════════════════════════════════
-
-  doDeals: function () {
-    console.log('[doDeals] dealIdx=' + this.G.dealIdx);
-    if (this.G.dealIdx >= 84) { this.onDealDone(); return; }
-
-    try {
-      var G = this.G;
-      var seat = G.dealSeat;
-      var card = G.deck[G.dealIdx++];
-      G.dealSeat = (G.dealSeat + 1) % 4;
-      G.hands[seat].push(card);
-
-      this._addCardToHand(seat, card);
-      // 发牌音效降频：每 2 张播一次，避免密集噪音
-      if (G.dealIdx % 2 === 0) Audio.SFX.deal();
-
-      // AI 喊牌检查
-      if (G.shouter < 0 && seat !== 0 && !card.joker && card.rank === '10') {
-        var wantSuit = GLogic.aiPickShout(G.hands[seat]);
-        if (wantSuit === card.suit) {
-          var self = this;
-          var s = seat, su = wantSuit;
-          this.dealTimer = setTimeout(function () {
-            if (self.G.shouter < 0) self._applyShout(s, su);
-            self.dealTimer = setTimeout(function () { self.doDeals(); }, 65);
-          }, 300 + Math.random() * 600);
-          return;
-        }
-      }
-      // 人类拿到 10 不再立即弹面板：喊牌决策统一在发牌完成后进行
-    } catch (e) {
-      console.error('[doDeals] 发牌出错:', e);
+  _dealLoop: function () {
+    var res = this.engine.dealOne();
+    if (res.done) {
+      delete this.timers[T_DEAL];
+      return;
     }
-
     var self = this;
-    this.dealTimer = setTimeout(function () { self.doDeals(); }, 65);
+    this.timers[T_DEAL] = setTimeout(function () { self._dealLoop(); }, 65);
   },
 
-  onDealDone: function () {
-    this.setData({ showShoutPanel: false });
-    for (var i = 0; i < 4; i++) this.G.hands[i] = GLogic.sortHand(this.G.hands[i], this.G.sub);
-    this._syncAllHands();
-    if (this.recap) this.recap.myHand = this.G.hands[0].map(this._cardKey);
-    if (this.G.shouter >= 0) this.enterReverse();
-    else this.startNoShoutCountdown();
-  },
+  /**
+   * 发到一张牌：更新手牌展示；AI 拿到 10 时拟人延迟后喊牌（先拿先喊）
+   */
+  _onDealCard: function (ev) {
+    var engine = this.engine;
+    var G = engine.G;
+    this._addCardToHand(ev.seat, ev.card);
+    if (G.dealIdx % 2 === 0) Audio.SFX.deal();
 
-  onCardTap: function (e) {
-    if (this.G.phase !== 'play' || this.G.turnOrder[this.G.turnIdx] !== 0) return;
-    Audio.SFX.pick();
-    this.hintList = []; this.hintIdx = 0;
-    var uid = e.currentTarget.dataset.uid;
-    var i = this.sel.indexOf(uid);
-    if (i >= 0) this.sel.splice(i, 1);
-    else this.sel.push(uid);
-    this._syncMyHand();
+    if (G.shouter < 0 && ev.seat !== 0 && !ev.card.joker && ev.card.rank === '10') {
+      var want = ai.pickShout(G.hands[ev.seat]);
+      if (want === ev.card.suit) {
+        // 暂停发牌链，拟人延迟 1.5~2.5s 后喊牌
+        this._clearTimer(T_DEAL);
+        var self = this;
+        this._setTimer(T_SHOUT, function () {
+          if (self.engine.G.shouter < 0) self.engine.shout(ev.seat, want);
+          if (self.engine.G.dealIdx < 84) self._dealLoop();
+        }, 1500 + Math.random() * 1000);
+      }
+    }
   },
 
   // ══════════════════════════════════════════
-  //  喊牌
+  //  喊牌阶段（人类）
   // ══════════════════════════════════════════
 
-  _applyShout: function (seat, suit) {
-    this.G.shouter = seat; this.G.sub = suit;
-    this.setData({ subSuitDisplay: suit, subSuitGold: true, showShoutPanel: false });
-    var who = seat === 0 ? '你' : GLogic.PNAME[seat];
-    this.toast(who + ' 喊了 ' + suit + ' 副主！', 2200, 'tgold');
-    Audio.SFX.shout();
-    this._showRolePill(seat, '喊牌', 'rp-shout');
-    if (this.recap) this.recap.events.push(['shout', who, suit]);
+  _startShoutCountdown: function () {
+    var hasTens = this.engine.hasTens(0);
+    if (hasTens) this._refreshShoutPanel();
+    // 人类有 10 时给 15s 决策；无人可喊时 8s 展示后打正主
+    var t = hasTens ? 15 : 8;
+    var fs = this.engine.G.firstSeat;
+    var self = this;
+    var tick = function () {
+      if (self.engine.G.shouter >= 0) return;
+      if (t <= 0) {
+        self.setData({ showCountdown: false, showShoutPanel: false });
+        self.engine.finishShoutPhase();
+        return;
+      }
+      self.setData({
+        showCountdown: true,
+        countdownText: hasTens
+          ? '不喊将打正主 · 剩 ' + t + 's'
+          : '无人喊牌 → 打正主，' + PNAME[fs] + ' 首出 · ' + t + 's',
+        statusText: '无人喊牌——打正主，' + PNAME[fs] + ' 首出',
+      });
+      t--;
+      self.timers[T_CD] = setTimeout(tick, 1000);
+    };
+    tick();
   },
 
   _refreshShoutPanel: function () {
-    if (this.G.shouter >= 0) { this.setData({ showShoutPanel: false }); return; }
-    var myTens = this.G.hands[0].filter(function (c) { return !c.joker && c.rank === '10'; });
+    var myTens = this.engine.G.hands[0].filter(function (c) { return !c.joker && c.rank === '10'; });
     if (!myTens.length) return;
     var suits = [];
     for (var i = 0; i < myTens.length; i++) {
@@ -293,126 +406,42 @@ Page({
     var suitName = { '♠': '黑桃', '♥': '红桃', '♣': '梅花', '♦': '方块' };
     this.setData({
       showShoutPanel: true,
-      shoutSuits: suits.map(function (s) { return { suit: s, name: suitName[s] }; })
+      shoutSuits: suits.map(function (s) { return { suit: s, name: suitName[s] }; }),
     });
   },
 
   humanShout: function (e) {
     var suit = e.currentTarget.dataset.suit;
-    if (this.G.shouter >= 0) return;
-    this._clearTimers();
-    this.setData({ showCountdown: false });
-    this._applyShout(0, suit);
-    if (this.G.phase === 'deal') {
-      // 防御：面板正常只在发牌完成后显示；若发牌中触发了喊牌，恢复发牌链
-      var self = this;
-      this.dealTimer = setTimeout(function () { self.doDeals(); }, 65);
-      return;
-    }
-    if (this.G.phase === 'countdown') {
-      this.G.phase = 'reverse';
-      for (var i = 0; i < 4; i++) this.G.hands[i] = GLogic.sortHand(this.G.hands[i], this.G.sub);
-      this._syncAllHands();
-      this.G.revWinner = 0;
-      this.G.revOtherArr = [(this.G.shouter + 1) % 4, (this.G.shouter + 2) % 4, (this.G.shouter + 3) % 4];
-      this.G.revOtherIdx = 0; this.G.revPhaseStep = 0;
-      var self = this;
-      setTimeout(function () { self.processRevOther(); }, 700);
-    }
+    this.engine.shout(0, suit);
   },
 
-  startNoShoutCountdown: function () {
-    this.G.phase = 'countdown';
-    this._refreshShoutPanel();
-    var hasTens = this.G.hands[0].some(function (c) { return !c.joker && c.rank === '10'; });
-    // 人类有 10 可喊时给足决策时间（15s），否则 8s 展示后打正主
-    var t = hasTens ? 15 : 8;
-    var fs = this.G.firstSeat;
-    var self = this;
-    var tick = function () {
-      if (self.G.shouter >= 0) return;
-      if (t <= 0) {
-        self.setData({ showCountdown: false, showShoutPanel: false });
-        self.toast('打正主！', 1800, 'tgold');
-        self.startPlay();
-        return;
-      }
-      self.setData({
-        showCountdown: true,
-        countdownText: hasTens
-          ? '不喊将打正主 · 剩 ' + t + 's'
-          : '无人喊牌 → 打正主，' + GLogic.PNAME[fs] + ' 首出 · ' + t + 's',
-        statusText: '无人喊牌——打正主，' + GLogic.PNAME[fs] + ' 首出'
-      });
-      t--;
-      self.cdTimer = setTimeout(tick, 1000);
-    };
-    tick();
+  humanPassShout: function () {
+    if (this.engine.G.shouter >= 0) return;
+    this.setData({ showShoutPanel: false, showCountdown: false });
+    this._clearTimer(T_CD);
+    this.engine.finishShoutPhase();
   },
 
   // ══════════════════════════════════════════
   //  反牌阶段
   // ══════════════════════════════════════════
 
-  enterReverse: function () {
-    this.G.phase = 'reverse';
-    this.G.revWinner = this.G.shouter;
-    this.G.revOtherArr = [(this.G.shouter + 1) % 4, (this.G.shouter + 2) % 4, (this.G.shouter + 3) % 4];
-    this.G.revOtherIdx = 0; this.G.revPhaseStep = 0;
-    this.setData({ statusText: '进入反牌阶段，' + GLogic.PNAME[this.G.shouter] + ' 喊牌' });
-    var self = this;
-    setTimeout(function () { self.processRevOther(); }, 800);
-  },
-
-  processRevOther: function () {
-    if (this.G.revOtherIdx >= 3) {
-      this.G.revPhaseStep = 1;
-      if (this.G.revBest !== null) {
-        var seat = this.G.shouter;
-        if (seat === 0) this._showRevPanel();
-        else this._aiRevStep(seat, true);
-      } else {
-        this.finishReverse();
-      }
-      return;
+  _aiRevStep: function (seat) {
+    var G = this.engine.G;
+    var key = ai.pickReverse(G.hands[seat], G.revBest);
+    if (key && revBeats(key, G.revBest)) {
+      this.engine.reverse(seat, key);
+    } else {
+      this.engine.reversePass(seat);
     }
-    var s = this.G.revOtherArr[this.G.revOtherIdx];
-    if (s === 0) this._showRevPanel();
-    else this._aiRevStep(s, false);
-  },
-
-  _aiRevStep: function (seat, isShouter) {
-    this.setData({ statusText: GLogic.PNAME[seat] + ' 考虑反牌...' });
-    var self = this;
-    setTimeout(function () {
-      var key = GLogic.aiPickReverse(self.G.hands[seat], self.G.revBest);
-      if (key && GLogic.revBeats(key, self.G.revBest)) {
-        self._doApplyReverse(seat, key);
-        if (key === 'bigjoker' || key === 'smalljoker') { self.finishReverse(); return; }
-      }
-      if (isShouter) self.finishReverse();
-      else { self.G.revOtherIdx++; self.processRevOther(); }
-    }, 500 + Math.random() * 500);
-  },
-
-  _doApplyReverse: function (seat, key) {
-    this.G.revBest = key; this.G.revWinner = seat;
-    var isZ = key === 'bigjoker' || key === 'smalljoker';
-    if (isZ) { this.G.sub = null; this.setData({ subSuitDisplay: '正主', subSuitGold: false }); }
-    else { this.G.sub = key; this.setData({ subSuitDisplay: key, subSuitGold: true }); }
-    for (var i = 0; i < 4; i++) this.G.hands[i] = GLogic.sortHand(this.G.hands[i], this.G.sub);
-    this._syncAllHands();
-    this.toast(isZ ? GLogic.PNAME[seat] + ' 打正主！' : GLogic.PNAME[seat] + ' 反了' + key + '10！', 1800, 'tgold');
-    Audio.SFX.shout();
-    this._showRolePill(seat, '反牌', 'rp-rev');
-    if (this.recap) this.recap.events.push(['reverse', GLogic.PNAME[seat], isZ ? (key === 'bigjoker' ? '大王对' : '小王对') : key + '10对']);
   },
 
   _showRevPanel: function () {
-    var h = this.G.hands[0];
+    var G = this.engine.G;
+    var h = G.hands[0];
     var self = this;
-    var beats = function (k) { return GLogic.revBeats(k, self.G.revBest); };
-    var hasPair = function (fn) { return GLogic.findPairs(h.filter(fn)).length > 0; };
+    var beats = function (k) { return revBeats(k, G.revBest); };
+    var hasPair = function (fn) { return findPairs(h.filter(fn)).length > 0; };
 
     var opts = this.data.revOptions.map(function (opt) {
       if (opt.key === 'pass') return { key: 'pass', label: '过', disabled: false };
@@ -430,216 +459,98 @@ Page({
 
   humanRev: function (e) {
     var key = e.currentTarget.dataset.key;
-    this.setData({ showRevPanel: false });
-    if (key && key !== 'pass' && GLogic.revBeats(key, this.G.revBest)) {
-      this._doApplyReverse(0, key);
-      if (key === 'bigjoker' || key === 'smalljoker') { this.finishReverse(); return; }
-    }
-    if (this.G.revPhaseStep === 1) this.finishReverse();
-    else { this.G.revOtherIdx++; this.processRevOther(); }
-  },
-
-  finishReverse: function () {
-    this.setData({ showRevPanel: false });
-    for (var i = 0; i < 4; i++) this.G.hands[i] = GLogic.sortHand(this.G.hands[i], this.G.sub);
-    this._syncAllHands();
-    if (this.G.revBest) this.G.mustLeadPair = this.G.revBest;
-    var sub = this.G.sub;
-    this.setData({
-      statusText: sub ? '副主：' + sub + ' · ' + GLogic.PNAME[this.G.revWinner] + ' 首出'
-                      : '打正主 · ' + GLogic.PNAME[this.G.revWinner] + ' 首出'
-    });
-    var self = this;
-    setTimeout(function () { self.startPlay(); }, 600);
-  },
-
-  // ══════════════════════════════════════════
-  //  出牌阶段
-  // ══════════════════════════════════════════
-
-  startPlay: function () {
-    this.G.phase = 'play';
-    this.G.leader = this.G.revWinner >= 0 ? this.G.revWinner : this.G.firstSeat;
-    this.beginSubRound();
-  },
-
-  beginSubRound: function () {
-    var G = this.G;
-    G.turnOrder = [];
-    for (var i = 0; i < 4; i++) G.turnOrder.push((G.leader + i) % 4);
-    G.turnIdx = 0;
-    G.roundCat = null; G.roundType = null;
-    G.roundBestRank = -1; G.roundBestCatScore = -1;
-    G.subPlays = {}; G.subPlayCount = 0;
-    G.isLeader = true;
-
-    this.setData({ subPlays: [], subWinner: -1 });
-    this._setActiveDot(G.turnOrder[0]);
-    this.setData({ statusText: GLogic.PNAME[G.leader] + ' 首出' });
-    this.scheduleTurn();
-  },
-
-  scheduleTurn: function () {
-    if (this.G.turnIdx >= 4) { this.resolveSubRound(); return; }
-    var seat = this.G.turnOrder[this.G.turnIdx];
-    var isLeader = (this.G.turnIdx === 0);
-    this.G.isLeader = isLeader && (seat === 0);
-    this._setActiveDot(seat);
-
-    if (seat === 0) {
-      this.humanPlayTurn(isLeader);
+    if (key && key !== 'pass' && revBeats(key, this.engine.G.revBest)) {
+      this.engine.reverse(0, key);
     } else {
-      this.setData({ statusText: GLogic.PNAME[seat] + ' 出牌中...', showActionBar: false });
-      var self = this;
-      setTimeout(function () { self.aiPlayTurn(seat, isLeader); }, 600 + Math.random() * 500);
+      this.engine.reversePass(0);
     }
   },
 
-  humanPlayTurn: function (isLeader) {
-    this.sel = []; this.hintList = []; this.hintIdx = 0;
-    this.setData({ showActionBar: true, statusText: isLeader ? '轮到你首出' : '跟牌（必须出牌）' });
+  // ══════════════════════════════════════════
+  //  出牌阶段（人类交互）
+  // ══════════════════════════════════════════
+
+  _humanPlayTurn: function (isLeader) {
+    this.sel = [];
+    this.hintList = [];
+    this.hintIdx = 0;
+    this.setData({
+      showActionBar: true,
+      canSelectCards: true,
+      selectedCount: 0,
+      statusText: isLeader ? '轮到你首出' : '轮到你跟牌',
+    });
     this._syncMyHand();
   },
 
-  aiPlayTurn: function (seat, isLeader) {
-    var G = this.G;
-    if (G.mustLeadPair && isLeader) {
-      var pair = GLogic.getRevPairCards(G.hands[seat], G.mustLeadPair);
-      if (pair) { G.mustLeadPair = null; this.commitPlay(seat, pair, isLeader); return; }
-      G.mustLeadPair = null;
-    }
-
-    // 蒙特卡洛推演决策（内部贪心兜底）
+  _aiPlayStep: function (seat, isLeader) {
+    var G = this.engine.G;
     var t0 = Date.now();
-    var play = GLogic.mcChoosePlay(G.hands[seat], G, isLeader, seat);
-    var mcMs = Date.now() - t0;
-    if (mcMs > 300) console.log('[AI] 推演耗时 ' + mcMs + 'ms seat=' + seat);
-    var n = G.roundType ? G.roundType.len * (G.roundType.type === 'single' ? 1 : 2) : null;
-
-    var final = play || [];
-    if (!isLeader && n && final.length !== n) {
-      final = GLogic.pickFillN(G.hands[seat], n, G.sub);
+    var play = ai.choosePlay(G.hands[seat], G, isLeader, seat);
+    var ms = Date.now() - t0;
+    if (ms > 300) console.log('[AI] 推演耗时 ' + ms + 'ms seat=' + seat);
+    var res = this.engine.play(seat, play);
+    if (!res.ok) {
+      // 防御：AI 出牌被规则拒绝时用最小合法牌兜底
+      console.error('[AI] 出牌被拒 seat=' + seat + ' err=' + res.err, play);
+      var fallback = ai.chooseGreedy(G.hands[seat], G, isLeader);
+      var res2 = this.engine.play(seat, fallback);
+      if (!res2.ok) console.error('[AI] 兜底出牌仍被拒:', res2.err);
     }
-    if (!final.length) final = [G.hands[seat][0]];
-    this.commitPlay(seat, final, isLeader);
+  },
+
+  onCardTap: function (e) {
+    var G = this.engine.G;
+    var isHumanTurn = G && G.phase === 'play' &&
+      G.turnOrder[G.turnIdx] === 0 && this.data.canSelectCards;
+
+    if (!isHumanTurn) {
+      var now = Date.now();
+      if (now - this._lastBlockedTap > 1200) {
+        this._lastBlockedTap = now;
+        this.toast(G && G.phase === 'play' ? '还没轮到你，请等待其他玩家' : '当前阶段不能选择手牌', 1400);
+      }
+      return;
+    }
+
+    var rawUid = e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.uid : null;
+    var uid = typeof rawUid === 'number' ? rawUid : Number(rawUid);
+    if (!Number.isFinite(uid)) return;
+
+    var exists = G.hands[0].some(function (c) { return c.uid === uid; });
+    if (!exists) return;
+
+    Audio.SFX.pick();
+    this.hintList = [];
+    this.hintIdx = 0;
+    var i = this.sel.indexOf(uid);
+    if (i >= 0) this.sel.splice(i, 1);
+    else this.sel.push(uid);
+    this._syncMyHand();
   },
 
   doPlay: function () {
     if (!this.sel.length) { this.toast('请先选牌', 'tred'); return; }
-    var hand = this.G.hands[0];
+    var hand = this.engine.G.hands[0];
     var cards = this.sel.map(function (uid) {
       for (var i = 0; i < hand.length; i++) { if (hand[i].uid === uid) return hand[i]; }
       return null;
     }).filter(Boolean);
 
-    if (this.G.isLeader && this.G.mustLeadPair) {
-      var pair = GLogic.getRevPairCards(hand, this.G.mustLeadPair);
-      if (pair && !pair.every(function (c) {
-        for (var i = 0; i < cards.length; i++) { if (cards[i].uid === c.uid) return true; }
-        return false;
-      })) {
-        this.toast('首出必须包含反牌对子', 'tred'); this._shakeHand(); return;
-      }
+    var res = this.engine.play(0, cards);
+    if (!res.ok) {
+      this.toast(res.err, 'tred');
+      this._shakeHand();
+      return;
     }
-
-    var err = GLogic.validatePlay(cards, this.G);
-    if (err) { this.toast(err, 'tred'); this._shakeHand(); return; }
-
-    if (this.G.isLeader && this.G.mustLeadPair) this.G.mustLeadPair = null;
-
-    this.commitPlay(0, cards, this.G.turnIdx === 0);
-    this.setData({ showActionBar: false });
+    // 出牌成功：selection 状态由 play 事件统一清理
   },
-
-  commitPlay: function (seat, cards, isLeader) {
-    Audio.SFX.play();
-    var G = this.G;
-    var catScore = function (cat) { return cat === 'main' ? 2 : cat === G.roundCat ? 1 : 0; };
-
-    if (isLeader) {
-      var pt = GLogic.getPlayType(cards, G.sub);
-      if (pt.type === 'fill') {
-        // 防御：校验层已拦截，理论上不可达；降级为单张避免死锁
-        console.error('[commitPlay] 领出非法牌型，降级为单张', cards);
-        cards = [cards[0]];
-        pt = GLogic.getPlayType(cards, G.sub);
-      }
-      G.roundCat = GLogic.cardCat(cards[0], G.sub);
-      G.roundType = pt;
-      G.roundBestRank = pt.rank;
-      G.roundBestCatScore = catScore(pt.cat);
-    } else {
-      var pt2 = GLogic.getPlayType(cards, G.sub);
-      if (pt2.type !== 'fill' && pt2.type === G.roundType.type && pt2.len === G.roundType.len) {
-        var myCS = catScore(pt2.cat);
-        if (myCS > G.roundBestCatScore || (myCS === G.roundBestCatScore && pt2.rank > G.roundBestRank)) {
-          G.roundBestRank = pt2.rank;
-          G.roundBestCatScore = myCS;
-        }
-      }
-    }
-
-    var orderIdx = G.subPlayCount++;
-    G.subPlays[seat] = { cards: cards, orderIdx: orderIdx };
-
-    var uidSet = {};
-    for (var i = 0; i < cards.length; i++) uidSet[cards[i].uid] = true;
-    G.hands[seat] = G.hands[seat].filter(function (c) { return !uidSet[c.uid]; });
-    this._updateHandDisplay(seat);
-    this._showSubPlay(seat, cards);
-    if (this.recap) this.recap.events.push(['play', GLogic.PNAME[seat], cards.map(this._cardKey)]);
-
-    G.turnIdx++;
-    var self = this;
-    setTimeout(function () { self.scheduleTurn(); }, 280);
-  },
-
-  // ══════════════════════════════════════════
-  //  子轮结算
-  // ══════════════════════════════════════════
-
-  resolveSubRound: function () {
-    var G = this.G;
-    var sKeys = Object.keys(G.subPlays);
-    var seats = sKeys.map(Number);
-    var winnerSeat = seats[0];
-
-    for (var i = 1; i < seats.length; i++) {
-      var s = seats[i];
-      var cmp = GLogic.comparePlay(
-        G.subPlays[s].cards, G.subPlays[s].orderIdx,
-        G.subPlays[winnerSeat].cards, G.subPlays[winnerSeat].orderIdx,
-        G.roundCat, G.roundType, G.sub
-      );
-      if (cmp > 0) winnerSeat = s;
-    }
-
-    var gained = 0;
-    for (var j = 0; j < seats.length; j++) gained += GLogic.totalScore(G.subPlays[seats[j]].cards);
-    if (gained > 0) { G.scores[winnerSeat] += gained; Audio.SFX.score(); }
-    if (this.recap) this.recap.events.push(['trick', GLogic.PNAME[winnerSeat], gained]);
-    this._updateScoreUI();
-    this.setData({ subWinner: winnerSeat });
-
-    var scoreMsg = gained > 0 ? ' +' + gained + '分' : '';
-    this.toast(GLogic.PNAME[winnerSeat] + ' 赢得本轮' + scoreMsg, 1600, gained > 0 ? 'tgold' : '');
-
-    var self = this;
-    setTimeout(function () {
-      var anyEmpty = self.G.hands.some(function (h) { return h.length === 0; });
-      if (anyEmpty) { self.endRound(); return; }
-      self.G.leader = winnerSeat;
-      self.beginSubRound();
-    }, 1400);
-  },
-
-  // ══════════════════════════════════════════
-  //  提示系统
-  // ══════════════════════════════════════════
 
   doHint: function () {
+    var G = this.engine.G;
+    var isLeader = G.turnIdx === 0;
     if (!this.hintList.length || this.hintIdx >= this.hintList.length) {
-      this.hintList = GLogic.buildHints(this.G.hands[0], this.G);
+      this.hintList = buildHints(G.hands[0], G, isLeader);
       this.hintIdx = 0;
       if (!this.hintList.length) { this.toast('无提示', 'tred'); return; }
     }
@@ -650,27 +561,11 @@ Page({
   },
 
   // ══════════════════════════════════════════
-  //  局结算
+  //  结算
   // ══════════════════════════════════════════
 
-  endRound: function () {
-    var G = this.G;
-    G.phase = 'end';
-
-    var high = G.scores[0], highSeat = 0;
-    for (var i = 1; i < 4; i++) if (G.scores[i] > high) { high = G.scores[i]; highSeat = i; }
-    G.highScore = highSeat;
-    if (this.recap) this.recap.events.push(['end', G.scores.slice()]);
-
-    var deltas = G.scores.map(function (s) { return s - 60; });
-    for (var i = 0; i < 4; i++) this.cumScores[i] += deltas[i];
-
-    this._showEndScreen(deltas);
-  },
-
-  _showEndScreen: function (deltas) {
-    var G = this.G;
-    this.setData({ showActionBar: false });
+  _showEndScreen: function (ev) {
+    var deltas = ev.deltas;
     var md = deltas[0];
     var isTop = true;
     for (var i = 1; i < deltas.length; i++) { if (deltas[i] > md) isTop = false; }
@@ -680,12 +575,12 @@ Page({
       endEmoji: isTop ? '🎉' : md > 0 ? '😊' : md < 0 ? '😔' : '😐',
       endTitle: isTop ? '你赢了！' : md > 0 ? '小胜' : md === 0 ? '持平' : '你输了',
       endTitleClass: md > 0 ? 'win' : md < 0 ? 'lose' : 'tie',
-      endSub: '下一局首出：' + GLogic.PNAME[G.highScore] + '（得分最高）',
+      endSub: '下一局首出：' + PNAME[ev.highSeat] + '（得分最高）',
       endRows: [0, 1, 2, 3].map(function (i) {
         return {
           seat: i,
-          name: GLogic.PNAME[i],
-          score: G.scores[i],
+          name: PNAME[i],
+          score: ev.scores[i],
           delta: deltas[i],
           deltaText: (deltas[i] >= 0 ? '+' : '') + deltas[i],
           cum: this.cumScores[i],
@@ -701,12 +596,21 @@ Page({
 
   nextRound: function () {
     this.setData({ showEndScreen: false });
-    this.newRound();
+    this.engine.startRound();
+    this._dealLoop();
   },
 
   backLobby: function () {
-    this.setData({ phase: 'lobby', showEndScreen: false, reviewText: '' });
-    this._clearTimers();
+    this.setData({
+      phase: 'lobby',
+      showEndScreen: false,
+      reviewText: '',
+      showActionBar: false,
+      canSelectCards: false,
+      selectedCount: 0,
+    });
+    this._clearAllTimers();
+    this.engine.resetState();
   },
 
   // ══════════════════════════════════════════
@@ -741,13 +645,9 @@ Page({
           try { wx.setStorageSync('erbs_review_api', self.reviewApi); } catch (e) {}
           self.toast('复盘地址已保存', 'tgreen');
         }
-      }
+      },
     });
   },
-
-  // ══════════════════════════════════════════
-  //  AI 复盘（需配置云端服务）
-  // ══════════════════════════════════════════
 
   doReview: function () {
     if (!this.reviewApi) {
@@ -755,13 +655,13 @@ Page({
       this.setupReview();
       return;
     }
-    if (this.reviewLoading || !this.recap) return;
+    if (this.data.reviewLoading || !this.engine.recap) return;
     this.setData({ reviewLoading: true });
     var self = this;
     wx.request({
       url: this.reviewApi,
       method: 'POST',
-      data: { recap: this.recap, rules: 'erbs' },
+      data: { recap: this.engine.recap, rules: 'erbs' },
       timeout: 60000,
       success: function (res) {
         var d = res.data || {};
@@ -771,45 +671,52 @@ Page({
       fail: function () {
         self.setData({ reviewLoading: false });
         self.toast('复盘请求失败，请检查服务地址/网络', 'tred');
-      }
+      },
     });
   },
 
   // ══════════════════════════════════════════
-  //  同步函数
+  //  同步函数（引擎状态 → data）
   // ══════════════════════════════════════════
 
-  _syncMyHand: function () {
-    var curHint = this.hintList.length ? this.hintList[(this.hintIdx - 1 + this.hintList.length) % this.hintList.length] : null;
-    var myHand = this.G.hands[0].map(function (c) {
+  _buildMyHandView: function () {
+    var curHint = this.hintList.length
+      ? this.hintList[(this.hintIdx - 1 + this.hintList.length) % this.hintList.length]
+      : null;
+    return this.engine.G.hands[0].map(function (c, index) {
+      var selected = this.sel.indexOf(c.uid) >= 0;
       return {
-        uid: c.uid, suit: c.suit, rank: c.rank, joker: c.joker, jokerType: c.jokerType,
-        selected: this.sel.indexOf(c.uid) >= 0,
+        uid: c.uid,
+        suit: c.suit,
+        rank: c.rank,
+        joker: c.joker,
+        jokerType: c.jokerType,
+        selected: selected,
         hintHighlight: !!(curHint && curHint.some(function (x) { return x.uid === c.uid; })),
+        zIndex: selected ? 1000 + index : index + 1,
+        ariaLabel: this._cardKey(c),
       };
     }.bind(this));
-    this.setData({ myHand: myHand });
   },
 
-  _syncPlayerInfo: function (seat) {
-    var G = this.G;
-    var updates = {};
-    updates['players[' + seat + '].score'] = G.scores[seat];
-    updates['players[' + seat + '].handCount'] = G.hands[seat].length;
-    this.setData(updates);
+  _syncMyHand: function () {
+    var myHand = this._buildMyHandView();
+    var selectedCount = myHand.reduce(function (n, c) { return n + (c.selected ? 1 : 0); }, 0);
+    this.setData({ myHand: myHand, selectedCount: selectedCount });
   },
 
   _syncAllHands: function () {
+    var G = this.engine.G;
     var players = this.data.players.map(function (p, i) {
-      var hc = this.G.hands[i].length;
+      var hc = G.hands[i].length;
       return {
         name: p.name,
-        score: this.G.scores[i],
+        score: G.scores[i],
         handCount: hc,
         active: p.active,
         rolePill: p.rolePill,
         rolePillClass: p.rolePillClass,
-        handCards: i === 0 ? [] : this.G.hands[i].map(function (c) {
+        handCards: i === 0 ? [] : G.hands[i].map(function (c) {
           return { uid: c.uid, suit: c.suit, rank: c.rank, joker: c.joker };
         }),
       };
@@ -820,40 +727,32 @@ Page({
 
   _addCardToHand: function (seat, card) {
     if (seat === 0) {
-      // 合并为单次 setData，同时更新 myHand 和 handCount
-      var curHint = this.hintList.length ? this.hintList[(this.hintIdx - 1 + this.hintList.length) % this.hintList.length] : null;
-      var myHand = this.G.hands[0].map(function (c) {
-        return {
-          uid: c.uid, suit: c.suit, rank: c.rank, joker: c.joker, jokerType: c.jokerType,
-          selected: this.sel.indexOf(c.uid) >= 0,
-          hintHighlight: !!(curHint && curHint.some(function (x) { return x.uid === c.uid; })),
-        };
-      }.bind(this));
-      var upd = { myHand: myHand };
-      upd['players[0].handCount'] = this.G.hands[0].length;
+      var upd = { myHand: this._buildMyHandView(), selectedCount: 0 };
+      upd['players[0].handCount'] = this.engine.G.hands[0].length;
       this.setData(upd);
     } else {
       var handCards = this.data.players[seat].handCards.concat([
-        { uid: card.uid, suit: card.suit, rank: card.rank, joker: card.joker }
+        { uid: card.uid, suit: card.suit, rank: card.rank, joker: card.joker },
       ]);
       var updates = {};
       updates['players[' + seat + '].handCards'] = handCards;
-      updates['players[' + seat + '].handCount'] = this.G.hands[seat].length;
+      updates['players[' + seat + '].handCount'] = this.engine.G.hands[seat].length;
       this.setData(updates);
     }
   },
 
   _updateHandDisplay: function (seat) {
+    var G = this.engine.G;
     if (seat === 0) {
       this._syncMyHand();
-      this.setData({ 'players[0].handCount': this.G.hands[0].length });
+      this.setData({ 'players[0].handCount': G.hands[0].length });
       return;
     }
-    var handCards = this.G.hands[seat].map(function (c) {
+    var handCards = G.hands[seat].map(function (c) {
       return { uid: c.uid, suit: c.suit, rank: c.rank, joker: c.joker };
     });
     var updates = {};
-    updates['players[' + seat + '].handCount'] = this.G.hands[seat].length;
+    updates['players[' + seat + '].handCount'] = G.hands[seat].length;
     updates['players[' + seat + '].handCards'] = handCards;
     this.setData(updates);
   },
@@ -861,11 +760,14 @@ Page({
   _showSubPlay: function (seat, cards) {
     var sp = this.data.subPlays.filter(function (s) { return s.seat !== seat; });
     sp.push({ seat: seat, pos: SEAT_POS[seat], cards: cards });
-    this.setData({ subPlays: sp });
+    var roundScore = sp.reduce(function (sum, play) {
+      return sum + totalScore(play.cards);
+    }, 0);
+    this.setData({ subPlays: sp, roundScore: roundScore });
   },
 
   _updateScoreUI: function () {
-    var G = this.G;
+    var G = this.engine.G;
     var updates = {};
     for (var i = 0; i < 4; i++) {
       updates['players[' + i + '].score'] = G.scores[i];
@@ -915,7 +817,7 @@ Page({
     wx.vibrateShort && wx.vibrateShort({ type: 'light' });
     var self = this;
     this.setData({ handShake: true });
-    setTimeout(function () { self.setData({ handShake: false }); }, 320);
+    this._setTimer(T_SHAKE, function () { self.setData({ handShake: false }); }, 320);
   },
 
   _cardKey: function (c) {

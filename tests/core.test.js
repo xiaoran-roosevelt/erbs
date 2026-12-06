@@ -1,0 +1,330 @@
+/**
+ * tests/core.test.js — 纯规则层测试
+ * 覆盖：牌组、分值、类别、权值、对子/连队、牌型识别、校验规则、提示
+ */
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const {
+  SUITS,
+  makeDeck, cardScore, cardCat, cardRank, isPair, cardLabel,
+  sortHand, findPairs, findAllSeqs, getPlayType, totalScore, pickFillN,
+  revBeats, getRevPairCards, comparePlay, validatePlay, buildHints,
+} = require('../core');
+
+let uidSeq = 0;
+function mk(suit, rank) { return { suit, rank, joker: false, uid: ++uidSeq }; }
+function mkJoker(type) { return { suit: type === 'big' ? '🃏' : '🎴', rank: type === 'big' ? '大' : '小', joker: true, jokerType: type, uid: ++uidSeq }; }
+
+test('牌组：84 张、总分 240、结构正确', () => {
+  const deck = makeDeck();
+  assert.strictEqual(deck.length, 84);
+  assert.strictEqual(totalScore(deck), 240);
+  const uids = new Set(deck.map(c => c.uid));
+  assert.strictEqual(uids.size, 84, 'uid 应唯一');
+  assert.strictEqual(deck.filter(c => c.joker).length, 4);
+  assert.strictEqual(deck.filter(c => c.rank === '3' || c.rank === '4' || c.rank === '6').length, 0);
+});
+
+test('分值：5=5分、10/K/王=10分、其余 0', () => {
+  assert.strictEqual(cardScore(mk('♠', '5')), 5);
+  assert.strictEqual(cardScore(mk('♠', '10')), 10);
+  assert.strictEqual(cardScore(mk('♠', 'K')), 10);
+  assert.strictEqual(cardScore(mkJoker('big')), 10);
+  assert.strictEqual(cardScore(mk('♠', 'A')), 0);
+});
+
+test('类别：10/2 恒为主牌，副主花色其余牌为主牌', () => {
+  assert.strictEqual(cardCat(mk('♠', '10'), null), 'main');
+  assert.strictEqual(cardCat(mk('♠', '2'), '♥'), 'main');
+  assert.strictEqual(cardCat(mk('♠', 'A'), '♠'), 'main');
+  assert.strictEqual(cardCat(mk('♠', 'A'), '♥'), '♠');
+  assert.strictEqual(cardCat(mkJoker('big'), null), 'main');
+});
+
+test('权值：副主模式下 大王>小王>副主10>其他10>副主2>其他2>副主A', () => {
+  const sub = '♠';
+  const seq = [
+    mkJoker('big'), mkJoker('small'),
+    mk('♠', '10'), mk('♥', '10'), mk('♠', '2'), mk('♥', '2'), mk('♠', 'A'),
+  ].map(c => cardRank(c, sub));
+  for (let i = 1; i < seq.length; i++) {
+    assert.ok(seq[i - 1] > seq[i], `第 ${i} 项应大于第 ${i + 1} 项`);
+  }
+});
+
+test('正主模式下：王最大、所有10大于所有2、同点牌权值互异', () => {
+  const big = cardRank(mkJoker('big'), null);
+  const small = cardRank(mkJoker('small'), null);
+  const tens = SUITS.map(s => cardRank(mk(s, '10'), null));
+  const twos = SUITS.map(s => cardRank(mk(s, '2'), null));
+  assert.ok(big > small, '大王 > 小王');
+  assert.ok(Math.min(...tens) > Math.max(...twos), '所有 10 都大于所有 2');
+  assert.strictEqual(new Set(tens).size, 4, '四种花色 10 权值互不相同（固定顺序）');
+});
+
+test('对子：同花色同点数或同类型王', () => {
+  assert.ok(isPair(mk('♠', 'A'), mk('♠', 'A')));
+  assert.ok(!isPair(mk('♠', 'A'), mk('♥', 'A')));
+  assert.ok(!isPair(mk('♠', 'A'), mk('♠', 'K')));
+  assert.ok(isPair(mkJoker('big'), mkJoker('big')));
+  assert.ok(!isPair(mkJoker('big'), mkJoker('small')));
+});
+
+test('连队：同花色权值连续；跨花色与跨 10/2 边界不成连队', () => {
+  const seq = findAllSeqs([mk('♥', '5'), mk('♥', '5'), mk('♥', '7'), mk('♥', '7')], 2, null);
+  assert.strictEqual(seq.length, 1);
+  const crossSuit = findAllSeqs([mk('♥', '7'), mk('♥', '7'), mk('♠', '8'), mk('♠', '8')], 2, null);
+  assert.strictEqual(crossSuit.length, 0, '跨花色不成连队');
+});
+
+test('牌型识别：单张/对子/连队/fill', () => {
+  assert.deepStrictEqual(getPlayType([mk('♠', 'A')], null), { type: 'single', cat: '♠', rank: 8, len: 1 });
+  assert.strictEqual(getPlayType([mk('♠', 'A'), mk('♠', 'A')], null).type, 'pair');
+  assert.strictEqual(
+    getPlayType([mk('♥', '5'), mk('♥', '5'), mk('♥', '7'), mk('♥', '7')], null).len,
+    2
+  );
+  assert.strictEqual(getPlayType([mk('♠', 'A'), mk('♥', 'A')], null).type, 'fill');
+  assert.strictEqual(getPlayType([mk('♠', 'A'), mk('♠', 'K')], null).type, 'fill');
+});
+
+test('排序：主牌在前，同类别权值降序', () => {
+  const hand = [mk('♦', 'A'), mk('♥', '10'), mk('♠', '5'), mk('♠', 'K'), mk('♦', '7')];
+  const sorted = sortHand(hand, '♠');
+  assert.strictEqual(cardCat(sorted[0], '♠'), 'main');
+  assert.strictEqual(cardCat(sorted[1], '♠'), 'main');
+});
+
+test('填牌：优先非分值小牌', () => {
+  const pool = [mk('♦', 'K'), mk('♦', '5'), mk('♦', '7'), mk('♦', 'A')];
+  const fill = pickFillN(pool, 2, null);
+  assert.deepStrictEqual(fill.map(c => c.rank), ['7', 'A']);
+});
+
+test('反牌等级：♦<♣<♥<♠<小王对<大王对', () => {
+  assert.ok(revBeats('♠', '♦'));
+  assert.ok(revBeats('smalljoker', '♠'));
+  assert.ok(revBeats('bigjoker', 'smalljoker'));
+  assert.ok(!revBeats('♦', '♠'));
+  assert.ok(revBeats('♦', null), '无当前反牌时 ♦ 可反');
+});
+
+test('反牌对子查找', () => {
+  const hand = [mk('♥', '10'), mk('♥', '10'), mk('♠', '10')];
+  const pair = getRevPairCards(hand, '♥');
+  assert.ok(pair && pair.length === 2 && pair[0].suit === '♥');
+  assert.strictEqual(getRevPairCards(hand, '♠'), null, '单张 ♠10 不成对');
+});
+
+test('比较：主牌压花色、同牌型比权值、后出同点胜', () => {
+  const sub = '♠';
+  const single = { type: 'single', len: 1 };
+  const trump = mk('♠', '5');
+  const plain = mk('♦', 'A');
+  const cmp = comparePlay([trump], 1, [plain], 0, '♦', single, sub);
+  assert.ok(cmp > 0, '主牌应压花色牌');
+  const tie = comparePlay([mk('♦', 'A')], 1, [mk('♦', 'A')], 0, '♦', single, sub);
+  assert.ok(tie < 0, '同点同花色时先出者胜（后出者比较结果为负）');
+});
+
+// ── 场景一：副主♠，领出♦J，无方块，手牌全是主牌 ──
+test('主牌不视为垫牌：分值主牌可自由出', () => {
+  const hand = [
+    mk('♥', '10'),
+    mk('♠', 'K'), mk('♠', 'Q'), mk('♠', '9'), mk('♠', '8'), mk('♠', '7'), mk('♠', '5'),
+  ];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'single', len: 1 },
+    roundBestRank: 5, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), null, '♥10（分值主牌）应可出');
+  assert.strictEqual(validatePlay([hand[6]], G, 0, false), null, '♠5（分值主牌）应可出');
+  const hints = buildHints(hand, G, false);
+  assert.strictEqual(hints.length, 7, '提示应包含全部 7 张主牌');
+});
+
+// ── 场景二：副主♠，领出小王，跟主牌单张 ──
+test('压不过且手中有非分值主牌时，不能主动出分值牌', () => {
+  const hand = [
+    mk('♥', '10'),
+    mk('♠', 'K'), mk('♠', 'Q'), mk('♠', '9'), mk('♠', '8'), mk('♠', '7'),
+  ];
+  const G = {
+    sub: '♠',
+    roundCat: 'main', roundType: { type: 'single', len: 1 },
+    roundBestRank: 13, roundBestCatScore: 2,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), '有非分值同花色牌，不能主动填分');
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), '有非分值同花色牌，不能主动填分');
+  assert.strictEqual(validatePlay([hand[2]], G, 0, false), null);
+  const hints = buildHints(hand, G, false);
+  const keys = hints.map(h => h[0].suit + h[0].rank);
+  assert.ok(!keys.includes('♥10'), '提示不应包含红桃10');
+  assert.ok(!keys.includes('♠K'), '提示不应包含黑桃K');
+});
+
+test('能压过时分值单张可出', () => {
+  const hand = [mk('♥', '10'), mk('♠', '7')];
+  const G = {
+    sub: '♠',
+    roundCat: 'main', roundType: { type: 'single', len: 1 },
+    roundBestRank: 9, roundBestCatScore: 2,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), null);
+});
+
+test('对子跟牌无死锁：全是压不过的分值对时，必须允许出一个', () => {
+  // 副主♠：♥10对/♠K对/♠7 全是主牌；领出大王对（roundCat main, best rank 14）
+  const hand = [
+    mk('♥', '10'), mk('♥', '10'),
+    mk('♠', 'K'), mk('♠', 'K'),
+    mk('♠', '7'),
+  ];
+  const G = {
+    sub: '♠',
+    roundCat: 'main', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 14, roundBestCatScore: 2,
+    hands: [hand, [], [], []],
+  };
+  // 单张♠7 不构成对子替代，两个分值对都应可出（否则无牌可出）
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), null);
+  assert.strictEqual(validatePlay([hand[2], hand[3]], G, 0, false), null);
+  const hints = buildHints(hand, G, false);
+  assert.strictEqual(hints.length, 2, '提示应包含两个分值对');
+});
+
+test('对子跟牌：存在非分值对时，仍禁止主动出分值对', () => {
+  const hand = [
+    mk('♥', '10'), mk('♥', '10'),
+    mk('♠', 'K'), mk('♠', 'K'),
+    mk('♠', '7'), mk('♠', '7'),
+  ];
+  const G = {
+    sub: '♠',
+    roundCat: 'main', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 14, roundBestCatScore: 2,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), '有非分值同花色牌，不能主动填分');
+  assert.strictEqual(validatePlay([hand[4], hand[5]], G, 0, false), null);
+  const hints = buildHints(hand, G, false);
+  assert.strictEqual(hints.length, 1, '提示只应包含非分值对');
+});
+
+test('副牌垫分值仍受限；主牌不受限', () => {
+  const hand = [mk('♣', 'K'), mk('♥', '7'), mk('♠', 'K')];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'single', len: 1 },
+    roundBestRank: 5, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[2]], G, 0, false), null, '♠K 主牌应可出');
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), '有非分值牌，填牌不能出分值牌');
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), null);
+});
+
+test('首出必须包含反牌对子', () => {
+  const pair = [mk('♥', '10'), mk('♥', '10')];
+  const other = mk('♠', '7');
+  const G = {
+    sub: null, mustLeadPair: '♥',
+    hands: [[pair[0], pair[1], other], [], [], []],
+  };
+  assert.strictEqual(validatePlay([other], G, 0, true), '首出必须包含反牌对子');
+  assert.strictEqual(validatePlay([pair[0], pair[1]], G, 0, true), null);
+});
+
+test('跟牌必须张数一致、有同花色必须跟', () => {
+  const hand = [mk('♦', '7'), mk('♥', '5')];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'single', len: 1 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([mk('♥', '5')], G, 0, false), '有同花色牌，必须出同花色牌');
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), null);
+});
+
+test('连队跟牌：同花色对子数恰好等于要求但不成连队时，须全出对子', () => {
+  // 领出 2 连队（4张）；手牌同花色恰有 ♠7对 + ♠A对（权值 2 与 8，不成连队）
+  const hand = [mk('♠', '7'), mk('♠', '7'), mk('♠', 'A'), mk('♠', 'A'), mk('♠', '9')];
+  const G = {
+    sub: null,
+    roundCat: '♠', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  // 只出一对 → 拒绝；两对全出 → 合法
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[2], hand[4]], G, 0, false),
+    '同花色对子不足，需将所有同花色对子全部出完');
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[2], hand[3]], G, 0, false), null);
+  const hints = buildHints(hand, G, false);
+  const hasAllPairs = hints.some(h => h.length === 4 && h.every(c => c.rank !== '9'));
+  assert.ok(hasAllPairs, '提示应包含两对全出的组合');
+});
+
+test('手牌不足本轮要求张数：必须全出', () => {
+  // 领出 2 连队（4张），手牌只剩 3 张
+  const hand = [mk('♠', '7'), mk('♠', '7'), mk('♥', 'K')];
+  const G = {
+    sub: null,
+    roundCat: '♠', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), '手牌不足4张，需全出');
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[2]], G, 0, false), null);
+  const hints = buildHints(hand, G, false);
+  assert.deepStrictEqual(hints, [hand], '唯一提示就是全出');
+});
+
+test('垫分值牌防死锁：唯一对子是分值对时，必须允许出（单张非分值不构成替代）', () => {
+  // 领出 ♦ 对子；手牌无 ♦：只有 ♣K对 + 单张 ♠9
+  const hand = [mk('♣', 'K'), mk('♣', 'K'), mk('♠', '9')];
+  const G = {
+    sub: null,
+    roundCat: '♦', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 8, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), null, '唯一可出组合必须放行');
+  const hints = buildHints(hand, G, false);
+  assert.ok(hints.length >= 1, '提示不能为空');
+});
+
+test('垫分值牌：有可替换的非分值牌时，仍禁止垫分值', () => {
+  // 领出 ♦ 对子；无 ♦：♣K对 + ♠9 + ♥7，可用两张非分值散出替代
+  const hand = [mk('♣', 'K'), mk('♣', 'K'), mk('♠', '9'), mk('♥', '7')];
+  const G = {
+    sub: null,
+    roundCat: '♦', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 8, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), '有非分值牌，填牌不能出分值牌');
+  assert.strictEqual(validatePlay([hand[2], hand[3]], G, 0, false), null);
+});
+
+test('对子跟牌：同花色仅 1 张时，提示须补齐到 2 张', () => {
+  // 领出 ♦ 对子；手牌 ♦ 只有 1 张
+  const hand = [mk('♦', '7'), mk('♠', '9'), mk('♠', '8')];
+  const G = {
+    sub: null,
+    roundCat: '♦', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 8, roundBestCatScore: 1,
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), '必须出2张');
+  const hints = buildHints(hand, G, false);
+  assert.strictEqual(hints.length, 1, '应恰好给出一个合法组合');
+  assert.strictEqual(hints[0].length, 2, '提示必须是 2 张');
+  assert.ok(hints[0].some(c => c.uid === hand[0].uid), '须包含同花色那张');
+  assert.strictEqual(validatePlay(hints[0], G, 0, false), null, '提示必须能通过校验');
+});

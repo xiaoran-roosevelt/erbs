@@ -31,10 +31,9 @@
   border-radius: 4rpx;
 }
 
-/* 选中高亮 */
+/* 选中状态只负责视觉高亮；位移由手牌命中槽控制，避免视觉与点击区域错位 */
 .card.sel {
-  transform: translateY(-32rpx) !important;
-  box-shadow: 0 0 0 3rpx var(--blue), 0 14rpx 24rpx rgba(91, 155, 213, .3) !important;
+  box-shadow: 0 0 0 3rpx var(--blue), 0 12rpx 24rpx rgba(91, 155, 213, .34) !important;
   z-index: 6;
 }
 

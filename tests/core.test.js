@@ -187,6 +187,10 @@ test('有能压过的牌时不能垫分值：♣K+♣5 跟 ♣9，出 ♣5 被�
   assert.strictEqual(validatePlay([hand[0]], G, 0, false), null, '♣K 压应合法');
   const hints = buildHints(hand, G, false);
   assert.deepStrictEqual(hints.map(h => h.map(c => cardLabel(c))), [['♣K']], '提示应只剩能压的 ♣K');
+  // 出压不过的非分值牌不受限（可保留大牌）：♣K+♣7 跟 ♣9 出 ♣7 合法
+  const hand2 = [mk('♣', 'K'), mk('♣', '7')];
+  const G2 = { ...G, hands: [hand2, [], [], []] };
+  assert.strictEqual(validatePlay([hand2[1]], G2, 0, false), null, '♣7 非分值应可出');
 });
 
 test('有能压过的牌时（反例）：都压不过且无非分值替代，允许出分值', () => {

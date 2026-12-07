@@ -141,6 +141,12 @@ function validatePlay(cards, G, seat, isLeader) {
     const nsAvailable = nsFillInHand.filter(c => !cards.find(x => x.uid === c.uid));
     if (scoreFill.length > 0 && nsAvailable.length >= scoreFill.length)
       return '有非分值牌，填牌不能出分值牌';
+    // 被迫垫分必须垫最小（用户规则）：垫的分值牌若手中有分更小的垫牌，拒
+    if (scoreFill.length > 0) {
+      const maxScore = scoreFill.reduce((m, c) => Math.max(m, cardScore(c)), 0);
+      const better = notSuit.some(c => !cards.find(x => x.uid === c.uid) && cardScore(c) > 0 && cardScore(c) < maxScore);
+      if (better) return '垫分必须垫分值最小的牌';
+    }
     return null;
   }
 
@@ -195,13 +201,38 @@ function validatePlay(cards, G, seat, isLeader) {
   }
   // 存在能压过的出法（canBeatExists 已保证该出法合法可出，不会制造死锁）
   const altBeat = canBeatExists(hand, G, rt);
-  if ((altNs || altBeat) && cards.some(c => cardScore(c) > 0)) {
-    const myCS = (t.cat === 'main' ? 2 : t.cat === G.roundCat ? 1 : 0);
-    const beatsBest = t.type === rt.type && t.len === rt.len &&
-      (myCS > G.roundBestCatScore || (myCS === G.roundBestCatScore && t.rank > G.roundBestRank));
-    if (!beatsBest) {
-      return altNs ? '有非分值同花色牌，不能主动填分' : '有能压过的牌，不能主动垫分';
+  const myCS = (t.cat === 'main' ? 2 : t.cat === G.roundCat ? 1 : 0);
+  const beatsBest = t.type === rt.type && t.len === rt.len &&
+    (myCS > G.roundBestCatScore || (myCS === G.roundBestCatScore && t.rank > G.roundBestRank));
+  if ((altNs || altBeat) && cards.some(c => cardScore(c) > 0) && !beatsBest) {
+    return altNs ? '有非分值同花色牌，不能主动填分' : '有能压过的牌，不能主动垫分';
+  }
+
+  // 被迫垫分必须垫最小（用户规则）：压不过（!beatsBest）且无更优出法时，出的自由
+  // 分值牌若可换成分值更小的同类合法出法，拒。替代按出法形状判定，避免误拒
+  // （如拆对子/拆连队替换非法）：
+  //   单张 → 分更小的同类单张；成型对子（len1）→ 分更小的同类对子；
+  //   散出（fill）→ 分更小的同类单张（被迫全出的对子除外）；连队（len≥2）不检查。
+  const usedUid = uid => cards.some(c => c.uid === uid);
+  const freeScoreCards = cards.filter(c => cardScore(c) > 0);
+  if (!beatsBest && freeScoreCards.length) {
+    const maxScore = freeScoreCards.reduce((m, c) => Math.max(m, cardScore(c)), 0);
+    let better = false;
+    if (rt.type === 'single') {
+      better = sameSuitCards.some(c => !usedUid(c.uid) && cardScore(c) > 0 && cardScore(c) < maxScore);
+    } else if (t.type === 'pair' && rt.len === 1) {
+      better = findPairs(sameSuitCards).some(p =>
+        p.every(c => !usedUid(c.uid)) && cardScore(p[0]) > 0 && cardScore(p[0]) < maxScore);
+    } else if (t.type === 'fill') {
+      const hp = findPairs(sameSuitCards);
+      const forced = {};
+      if (hp.length > 0 && hp.length <= rt.len)
+        for (const p of hp) for (const c of p) forced[c.uid] = 1;
+      const freeMax = freeScoreCards.filter(c => !forced[c.uid])
+        .reduce((m, c) => Math.max(m, cardScore(c)), 0);
+      better = freeMax > 0 && sameSuitCards.some(c => !usedUid(c.uid) && cardScore(c) > 0 && cardScore(c) < freeMax);
     }
+    if (better) return '垫分必须垫分值最小的牌';
   }
 
   return null;

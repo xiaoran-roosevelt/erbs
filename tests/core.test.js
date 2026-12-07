@@ -193,8 +193,8 @@ test('有能压过的牌时不能垫分值：♣K+♣5 跟 ♣9，出 ♣5 被�
   assert.strictEqual(validatePlay([hand2[1]], G2, 0, false), null, '♣7 非分值应可出');
 });
 
-test('有能压过的牌时（反例）：都压不过且无非分值替代，允许出分值', () => {
-  // 领出 ♣A（♣K 也压不过）；手牌 ♣K+♣5 全分值、无替代 → 放行（防死锁）
+test('有能压过的牌时（反例）：都压不过且无非分值替代，允许出分值（且垫最小的）', () => {
+  // 领出 ♣A（♣K 也压不过）；手牌 ♣K+♣5 全分值、无替代 → 放行，但必须垫最小（♣5）
   const hand = [mk('♣', 'K'), mk('♣', '5')];
   const G = {
     sub: '♦',
@@ -203,8 +203,8 @@ test('有能压过的牌时（反例）：都压不过且无非分值替代，�
     subPlays: { 1: { cards: [mk('♣', 'A')] } },
     hands: [hand, [], [], []],
   };
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), '垫分必须垫分值最小的牌', '♣K 应被拒（♣5 分更小）');
   assert.strictEqual(validatePlay([hand[1]], G, 0, false), null);
-  assert.strictEqual(validatePlay([hand[0]], G, 0, false), null);
 });
 
 test('有能压过的对子时不能垫分值对：♣K对+♣5对 跟 ♣9对', () => {
@@ -218,6 +218,76 @@ test('有能压过的对子时不能垫分值对：♣K对+♣5对 跟 ♣9对',
   };
   assert.strictEqual(validatePlay([hand[2], hand[3]], G, 0, false), '有能压过的牌，不能主动垫分');
   assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), null, '♣K对 压应合法');
+});
+
+test('垫分必须垫最小（单张）：♥10+♠5 跟 大王，出 ♥10 被拒（用户场景）', () => {
+  // 副主♠：桌上已有人出大王（当前最大），我手牌 ♥10（10分）和 ♠5（5分）均压不过
+  const hand = [mk('♥', '10'), mk('♠', '5')];
+  const G = {
+    sub: '♠',
+    roundCat: 'main', roundType: { type: 'single', len: 1 },
+    roundBestRank: 14, roundBestCatScore: 2,
+    subPlays: { 3: { cards: [mkJoker('big')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), '垫分必须垫分值最小的牌', '♥10 应被拒，须垫 ♠5');
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), null, '♠5 应合法');
+  const hints = buildHints(hand, G, false);
+  assert.deepStrictEqual(hints.map(h => h.map(c => cardLabel(c))), [['♠5']], '提示应只剩最小分 ♠5');
+});
+
+test('垫分必须垫最小（同分不强制）：♥10+♠K 跟 大王，出任意一张均合法', () => {
+  // 副主♠：♥10（其他10，10分）与 ♠K（副主主牌，10分）同分，均压不过大王
+  const hand = [mk('♥', '10'), mk('♠', 'K')];
+  const G = {
+    sub: '♠',
+    roundCat: 'main', roundType: { type: 'single', len: 1 },
+    roundBestRank: 14, roundBestCatScore: 2,
+    subPlays: { 3: { cards: [mkJoker('big')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), null, '同 10 分不强制换');
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), null);
+});
+
+test('垫分必须垫最小（垫牌）：无 ♦ 时 ♥K+♣5，垫 ♥K 被拒', () => {
+  const hand = [mk('♥', 'K'), mk('♣', '5')];
+  const G = {
+    sub: '♠',
+    roundCat: '♦', roundType: { type: 'single', len: 1 },
+    roundBestRank: 4, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♦', '9')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), '垫分必须垫分值最小的牌', '垫 ♥K 应被拒');
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), null, '垫 ♣5 应合法');
+});
+
+test('垫分必须垫最小（对子）：♣K对+♣5对 跟 ♣A对，出 ♣K对 被拒', () => {
+  const hand = [mk('♣', 'K'), mk('♣', 'K'), mk('♣', '5'), mk('♣', '5')];
+  const G = {
+    sub: '♦',
+    roundCat: '♣', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 8, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♣', 'A'), mk('♣', 'A')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), '垫分必须垫分值最小的牌');
+  assert.strictEqual(validatePlay([hand[2], hand[3]], G, 0, false), null, '♣5对 应合法');
+});
+
+test('垫分必须垫最小（防误拒）：被迫带出的分值对子不受限', () => {
+  // 领出 ♣A 2连队（n=4）；同花色只有 ♣K对（被迫全出），补齐 ♥5♥7
+  const hand = [mk('♣', 'K'), mk('♣', 'K'), mk('♥', '5'), mk('♥', '7')];
+  const G = {
+    sub: '♦',
+    roundCat: '♣', roundType: { type: 'pair', len: 2 },
+    roundBestRank: 8, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♣', 'A'), mk('♣', 'A'), mk('♣', '9'), mk('♣', '9')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[0], hand[1], hand[2], hand[3]], G, 0, false), null,
+    '♣K对 是被迫带出（同花色不足须全出），不受垫最小限制');
 });
 
 test('压不过且手中有非分值主牌时，不能主动出分值牌', () => {

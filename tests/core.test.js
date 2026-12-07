@@ -173,6 +173,49 @@ test('主牌不视为垫牌：分值主牌可自由出', () => {
 });
 
 // ── 场景二：副主♠，领出小王，跟主牌单张 ──
+test('有能压过的牌时不能垫分值：♣K+♣5 跟 ♣9，出 ♣5 被拒（用户场景）', () => {
+  // 副主♦：领出 ♣9（0分）；手牌 ♣K（能压、分值）和 ♣5（压不过、分值）
+  const hand = [mk('♣', 'K'), mk('♣', '5')];
+  const G = {
+    sub: '♦',
+    roundCat: '♣', roundType: { type: 'single', len: 1 },
+    roundBestRank: 4, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♣', '9')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), '有能压过的牌，不能主动垫分', '♣5 应被拒（♣K 能压）');
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), null, '♣K 压应合法');
+  const hints = buildHints(hand, G, false);
+  assert.deepStrictEqual(hints.map(h => h.map(c => cardLabel(c))), [['♣K']], '提示应只剩能压的 ♣K');
+});
+
+test('有能压过的牌时（反例）：都压不过且无非分值替代，允许出分值', () => {
+  // 领出 ♣A（♣K 也压不过）；手牌 ♣K+♣5 全分值、无替代 → 放行（防死锁）
+  const hand = [mk('♣', 'K'), mk('♣', '5')];
+  const G = {
+    sub: '♦',
+    roundCat: '♣', roundType: { type: 'single', len: 1 },
+    roundBestRank: 8, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♣', 'A')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[1]], G, 0, false), null);
+  assert.strictEqual(validatePlay([hand[0]], G, 0, false), null);
+});
+
+test('有能压过的对子时不能垫分值对：♣K对+♣5对 跟 ♣9对', () => {
+  const hand = [mk('♣', 'K'), mk('♣', 'K'), mk('♣', '5'), mk('♣', '5')];
+  const G = {
+    sub: '♦',
+    roundCat: '♣', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 4, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♣', '9'), mk('♣', '9')] } },
+    hands: [hand, [], [], []],
+  };
+  assert.strictEqual(validatePlay([hand[2], hand[3]], G, 0, false), '有能压过的牌，不能主动垫分');
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), null, '♣K对 压应合法');
+});
+
 test('压不过且手中有非分值主牌时，不能主动出分值牌', () => {
   const hand = [
     mk('♥', '10'),

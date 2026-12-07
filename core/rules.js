@@ -163,40 +163,45 @@ function validatePlay(cards, G, seat, isLeader) {
     // 手牌无同花色对子：允许散出；散出部分同样受下方反分值垫牌约束
   }
 
-  // 跟同花色（含主牌）：压不过当前最大、且存在可替换的非分值出法时，不能主动出分值牌。
-  // 替代必须满足本轮牌型要求，否则会制造「无牌可出」的死锁：
-  //   单张 → 手中有非分值同花色牌；
-  //   成型对子/连队 → 存在非分值对子/连队；
+  // 跟同花色（含主牌）：压不过当前最大时，若存在更优出法，不能主动出分值牌。
+  // 更优出法两种：非分值替代（原规则）与「能压过的牌」（用户场景：♣K+♣5 跟 ♣9，
+  // 出 ♣5 送分且 ♣K 明明能压）。替代必须满足本轮牌型要求，否则会制造死锁：
+  //   单张 → 手中有非分值同花色单张 / 能压过的单张；
+  //   成型对子/连队 → 存在非分值对子/连队 / 能压过的对子/连队；
   //   散出/全出 → 自由散出部分（被迫带出的对子不算）可用未出的非分值牌替换。
   const sameSuitCards = hand.filter(c => cardCat(c, G.sub) === G.roundCat);
-  let altExists = false;
+  let altNs = false;
   if (rt.type === 'single') {
-    altExists = sameSuitCards.some(c => cardScore(c) === 0);
+    altNs = sameSuitCards.some(c => cardScore(c) === 0);
   } else if (rt.type === 'pair') {
     const handPairs = findPairs(sameSuitCards);
     if (handPairs.length > rt.len) {
       const altPlays = rt.len === 1 ? handPairs : findAllSeqs(sameSuitCards, rt.len, G.sub).map(s => s.play);
       if (altPlays.length) {
-        altExists = altPlays.some(p => p.every(c => cardScore(c) === 0));
+        altNs = altPlays.some(p => p.every(c => cardScore(c) === 0));
       } else {
         // 凑不出连队只能散出：任何张数相同的子集都合法，按「未出非分值牌 ≥ 所出分值牌」判断可替换性
         const scorePlayed = cards.filter(c => cardScore(c) > 0).length;
         const nsAvailable = sameSuitCards.filter(c => cardScore(c) === 0 && !cards.find(x => x.uid === c.uid)).length;
-        altExists = scorePlayed > 0 && nsAvailable >= scorePlayed;
+        altNs = scorePlayed > 0 && nsAvailable >= scorePlayed;
       }
     } else {
       const forced = {};
       for (const p of handPairs) for (const c of p) forced[c.uid] = 1;
       const scoreLoose = cards.filter(c => cardScore(c) > 0 && !forced[c.uid]).length;
       const nsAvailable = sameSuitCards.filter(c => cardScore(c) === 0 && !cards.find(x => x.uid === c.uid)).length;
-      altExists = scoreLoose > 0 && nsAvailable >= scoreLoose;
+      altNs = scoreLoose > 0 && nsAvailable >= scoreLoose;
     }
   }
-  if (altExists && cards.some(c => cardScore(c) > 0)) {
+  // 存在能压过的出法（canBeatExists 已保证该出法合法可出，不会制造死锁）
+  const altBeat = canBeatExists(hand, G, rt);
+  if ((altNs || altBeat) && cards.some(c => cardScore(c) > 0)) {
     const myCS = (t.cat === 'main' ? 2 : t.cat === G.roundCat ? 1 : 0);
     const beatsBest = t.type === rt.type && t.len === rt.len &&
       (myCS > G.roundBestCatScore || (myCS === G.roundBestCatScore && t.rank > G.roundBestRank));
-    if (!beatsBest) return '有非分值同花色牌，不能主动填分';
+    if (!beatsBest) {
+      return altNs ? '有非分值同花色牌，不能主动填分' : '有能压过的牌，不能主动垫分';
+    }
   }
 
   return null;

@@ -584,9 +584,10 @@
 .ebox {
   width: 510rpx;
   max-height: 94vh;
-  padding: 26rpx 40rpx;
+  padding: 20rpx 30rpx;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto; /* 内容超高时可滚动，保证按钮永远点得到 */
   position: relative;
   border: 1px solid rgba(212,168,67,.22);
   border-radius: 24rpx;
@@ -607,23 +608,23 @@
   pointer-events: none;
 }
 @keyframes popIn { from { opacity: 0; transform: scale(.92); } }
-.eemoji { font-size: 48rpx; line-height: 1; }
-.etitle { margin-top: 5rpx; color: var(--t1); font-size: 29rpx; font-weight: 900; }
+.eemoji { font-size: 36rpx; line-height: 1; }
+.etitle { margin-top: 3rpx; color: var(--t1); font-size: 24rpx; font-weight: 900; }
 .etitle.win { color: var(--gold); }
 .etitle.lose { color: var(--red); }
 .etitle.tie { color: var(--blue); }
-.end-sub { margin-top: 5rpx; color: var(--t2); font-size: 17rpx; }
+.end-sub { margin-top: 3rpx; color: var(--t2); font-size: 15rpx; }
 
-.stbl { width: 100%; margin: 16rpx 0; }
+.stbl { width: 100%; margin: 10rpx 0; }
 .stbl-head,
 .stbl-row { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; align-items: center; }
-.stbl-head { padding: 7rpx 0; border-bottom: 1px solid var(--b2); }
-.th { color: var(--t3); font-size: 15rpx; text-align: center; letter-spacing: 2rpx; }
-.td { padding: 8rpx 3rpx; border-bottom: 1px solid var(--b1); color: var(--t2); font-size: 18rpx; text-align: center; }
+.stbl-head { padding: 5rpx 0; border-bottom: 1px solid var(--b2); }
+.th { color: var(--t3); font-size: 14rpx; text-align: center; letter-spacing: 2rpx; }
+.td { padding: 5rpx 3rpx; border-bottom: 1px solid var(--b1); color: var(--t2); font-size: 16rpx; text-align: center; }
 .stbl .you { color: var(--t1); font-weight: 800; }
 .pos-color { color: var(--green); }
 .neg-color { color: var(--red); }
-.eacts { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10rpx; }
+.eacts { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8rpx; }
 
 .rules-box { width: 620rpx; padding: 22rpx 34rpx; text-align: left; }
 .rules-title { color: var(--gold); text-align: center; }
@@ -645,6 +646,23 @@
   75% { transform: translateX(-4rpx); }
 }
 .shake { animation: shake .28s; }
+
+/* 横屏结算弹窗紧凑化：视口矮时按钮曾溢出屏幕点不到（390px 高实测） */
+@media screen and (max-height: 430px) {
+  .ebox { width: 590rpx; padding: 14rpx 24rpx; }
+  .eemoji { font-size: 28rpx; }
+  .etitle { font-size: 21rpx; }
+  .end-sub { font-size: 13rpx; }
+  .stbl { margin: 6rpx 0; }
+  .stbl-head { padding: 4rpx 0; }
+  .th { font-size: 13rpx; }
+  .td { padding: 3rpx 2rpx; font-size: 14rpx; }
+  .eacts { gap: 6rpx; }
+  .eacts .btn { min-height: 38rpx; padding: 0 16rpx; font-size: 18rpx; }
+  .review-box { margin-top: 8rpx; padding: 8rpx 10rpx; }
+  .review-title { margin-bottom: 3rpx; font-size: 15rpx; }
+  .review-scroll { height: 70rpx; }
+}
 
 @media screen and (max-height: 360px) {
   #topbar { height: 30rpx; flex-basis: 30rpx; }

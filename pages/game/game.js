@@ -241,6 +241,7 @@ Page({
 
     engine.on('shout-phase-done', function () {
       self._tracePush('shout-done', { sub: null });
+      self.setData({ phase: 'play' });
       self.toast('打正主！', 1800, 'tgold');
       Audio.SFX.shout();
     });
@@ -276,6 +277,7 @@ Page({
       var G = engine.G;
       self._tracePush('rev-done', { sub: ev.sub, revWinner: ev.revWinner });
       self.setData({
+        phase: 'play',
         showRevPanel: false,
         statusText: ev.sub ? '副主：' + ev.sub + ' · ' + PNAME[ev.revWinner] + ' 首出'
                            : '打正主 · ' + PNAME[ev.revWinner] + ' 首出',

@@ -403,6 +403,44 @@ test('副牌垫分值仍受限；主牌不受限', () => {
   assert.strictEqual(validatePlay([hand[1]], G, 0, false), null);
 });
 
+test('垫牌含牌型不符的主牌：♥8对领出，♠10对+♥7 必须出 ♥7+♠10 散出（用户场景）', () => {
+  // 手牌剩 3 张：♠10对（主对）+ ♥7；领出 ♥8对
+  const hand = [mk('♠', '10'), mk('♠', '10'), mk('♥', '7')];
+  const lead = [mk('♥', '8'), mk('♥', '8')];
+  const G = {
+    sub: null,
+    roundCat: '♥', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    subPlays: { 1: { cards: lead } },
+    hands: [hand, [], [], []],
+  };
+  // 必须带 ♥7：主对不能成对出（同花色不足须全出）
+  assert.strictEqual(validatePlay([hand[0], hand[1]], G, 0, false), '同花色不足，需出完全部同花色牌');
+  assert.strictEqual(validatePlay([hand[1], hand[2]], G, 0, false), null, '♥7+♠10 散出应合法');
+  assert.strictEqual(validatePlay([hand[0], hand[2]], G, 0, false), null, '♥7+另一张♠10 同样合法');
+  // 比较：散出（fill）永远小于成型对子
+  assert.ok(comparePlay([hand[2], hand[0]], 1, lead, 0, '♥', G.roundType, null) < 0, '散出应小于领出的 ♥8对');
+  const hints = buildHints(hand, G, false);
+  for (const h of hints) assert.strictEqual(validatePlay(h, G, 0, false), null);
+  assert.strictEqual(hints.length, 1, '提示应给出唯一的散出组合（两张♠10牌面相同会去重）');
+  assert.deepStrictEqual(hints[0].map(c => cardLabel(c)).sort(), ['♠10', '♥7']);
+});
+
+test('散出中的主牌是垫牌：有非分值牌可替代时，不能补分值主牌', () => {
+  // 领出 ♥8对；手牌 ♠10对（分值主）+ ♠7（非分值主）+ ♥7
+  const hand = [mk('♠', '10'), mk('♠', '10'), mk('♠', '7'), mk('♥', '7')];
+  const G = {
+    sub: null,
+    roundCat: '♥', roundType: { type: 'pair', len: 1 },
+    roundBestRank: 3, roundBestCatScore: 1,
+    subPlays: { 1: { cards: [mk('♥', '8'), mk('♥', '8')] } },
+    hands: [hand, [], [], []],
+  };
+  // ♥7 必须带；补齐可选 ♠7 或 ♠10——有 ♠7 时不能垫分值主牌 ♠10
+  assert.strictEqual(validatePlay([hand[3], hand[0]], G, 0, false), '有非分值牌，填牌不能出分值牌');
+  assert.strictEqual(validatePlay([hand[3], hand[2]], G, 0, false), null, '♥7+♠7 应合法');
+});
+
 test('首出必须包含反牌对子', () => {
   const pair = [mk('♥', '10'), mk('♥', '10')];
   const other = mk('♠', '7');

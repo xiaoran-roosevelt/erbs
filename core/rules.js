@@ -124,12 +124,15 @@ function validatePlay(cards, G, seat, isLeader) {
       if (mySame !== sameCountInHand) return '同花色不足，需出完全部同花色牌';
     }
 
-    // 主牌是「出主」而非垫牌：垫牌限制只约束真正的副牌垫牌，主牌可自由出（含分值主牌）
+    // 垫牌 = 不构成领出牌型的所有牌：无同花色的副牌，以及散出（fill）中非同花色的主牌。
+    // 同花色牌（含主牌）是被迫跟出，永远不是垫牌；成型出法中的主牌是「出主」。
     // 防死锁：只有当手中有足量可替换的非分值垫牌时才禁止出分值垫牌
     // （对子跟牌时，单张非分值牌不能构成替代，须按「分值垫牌数 ≤ 可用非分值牌数」判断）
     const isFill = c => {
       const cat = cardCat(c, G.sub);
-      return cat !== G.roundCat && cat !== 'main';
+      if (cat === G.roundCat) return false;
+      if (cat === 'main') return t.type === 'fill';
+      return true;
     };
     const notSuit = hand.filter(isFill);
     const nsFillInHand = notSuit.filter(c => cardScore(c) === 0);

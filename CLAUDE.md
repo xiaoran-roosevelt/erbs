@@ -145,6 +145,7 @@ npm test        # 等价于 node --test tests/core.test.js tests/engine.test.js 
 - **小程序模块系统不支持目录 require**（没有 Node 的 index.js 解析）：`require('../core')` 会按 `core.js` 文件解析而报错，必须写全路径 `require('../core/index.js')`。tests/ 与 tools/ 跑在 Node 下不受此限。
 - 修改游戏规则：先改 `core/rules.js`（校验/比较/提示），必要时同步 `engine/`（AI 候选与兜底链）与 `core/hand.js`；流程变更改 `engine/game-engine.js`
 - 每处规则修改应同步补 `tests/core.test.js`（规则单测）+ 视情况补 `tests/engine.test.js`（流程）——注意别让校验规则制造「无牌可出」的死锁（提示/AI 候选与校验必须用同一套规则）
+- **每处规则/流程修改必须同步更新文档**：先实测确认新行为（`node -e` 验证边界情况），再更新 `RULES.md`（权威规则文档，连队边界、跟牌约束等细节处容易写错）与本文档「游戏规则概要」；测试名与实际断言必须一致。后续新增联网游戏等功能时同样保持文档同步
 - 修改 UI 布局改 `game.wxml` + `game.wxss`；页面交互逻辑在 `pages/game/game.js`（视图层，不要放规则判断）
 - `playing-card` 组件被手牌区、出牌展示区等多处复用，改组件时注意兼容四种 size
 - AI 决策在 `engine/ai-player.js`（`choosePlay` 兜底链）与 `engine/mc-simulator.js`（候选生成与推演）

@@ -88,11 +88,20 @@ test('对子：同花色同点数或同类型王', () => {
   assert.ok(!isPair(mkJoker('big'), mkJoker('small')));
 });
 
-test('连队：同花色权值连续；跨花色与跨 10/2 边界不成连队', () => {
+test('连队：同类别权值相邻即成连队（主链连续，含 10/2 与王对边界）', () => {
   const seq = findAllSeqs([mk('♥', '5'), mk('♥', '5'), mk('♥', '7'), mk('♥', '7')], 2, null);
   assert.strictEqual(seq.length, 1);
   const crossSuit = findAllSeqs([mk('♥', '7'), mk('♥', '7'), mk('♠', '8'), mk('♠', '8')], 2, null);
   assert.strictEqual(crossSuit.length, 0, '跨花色不成连队');
+  // 副主♠：♠A(8)+♣2(9)、♠2(10)+♦10(11) 相邻 → 连队；♠10(12)+♠2(10) 不相邻 → 不成
+  assert.strictEqual(getPlayType([mk('♠', 'A'), mk('♠', 'A'), mk('♣', '2'), mk('♣', '2')], '♠').type, 'pair');
+  assert.strictEqual(getPlayType([mk('♠', '2'), mk('♠', '2'), mk('♦', '10'), mk('♦', '10')], '♠').type, 'pair');
+  assert.strictEqual(getPlayType([mk('♠', '10'), mk('♠', '10'), mk('♠', '2'), mk('♠', '2')], '♠').type, 'fill');
+  // 副主♠：小王(13)+大王(14) 相邻 → 连队
+  assert.strictEqual(getPlayType([mkJoker('small'), mkJoker('small'), mkJoker('big'), mkJoker('big')], '♠').type, 'pair');
+  // 正主：♠2(12)+♦10(13) 相邻 → 连队；♦2(9)+♦10(13) 不相邻 → 不成
+  assert.strictEqual(getPlayType([mk('♠', '2'), mk('♠', '2'), mk('♦', '10'), mk('♦', '10')], null).type, 'pair');
+  assert.strictEqual(getPlayType([mk('♦', '2'), mk('♦', '2'), mk('♦', '10'), mk('♦', '10')], null).type, 'fill');
 });
 
 test('牌型识别：单张/对子/连队/fill', () => {

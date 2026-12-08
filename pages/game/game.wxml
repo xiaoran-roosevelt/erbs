@@ -9,7 +9,7 @@
         <view class="ls">四人捡分 · 人机对战</view>
       </view>
       <view class="sep"></view>
-      <button class="btn btn-primary btn-block" bindtap="startGame">开始游戏</button>
+      <button class="btn btn-gold btn-block" bindtap="startGame">开始游戏</button>
       <view class="lrow">
         <button class="btn btn-ghost lrow-btn" bindtap="showRules">规则说明</button>
         <button class="btn btn-ghost lrow-btn" bindtap="toggleMuted">音效：{{muted ? '关' : '开'}}</button>

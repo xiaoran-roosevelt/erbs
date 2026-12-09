@@ -178,11 +178,11 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 100rpx minmax(0, 1fr) 100rpx;
-  grid-template-rows: 48rpx minmax(0, 1fr) 142rpx;
+  grid-template-columns: 68rpx minmax(0, 1fr) 68rpx;
+  grid-template-rows: 48rpx minmax(0, 1fr) 122rpx;
   box-sizing: border-box;
-  padding-left: calc(30rpx + env(safe-area-inset-left));
-  padding-right: calc(30rpx + env(safe-area-inset-right));
+  padding-left: calc(14rpx + env(safe-area-inset-left));
+  padding-right: calc(14rpx + env(safe-area-inset-right));
   position: relative;
   overflow: hidden;
 }
@@ -497,28 +497,28 @@
 
 #hand-scroll {
   width: 100%;
-  height: 92rpx;
-  flex: 0 0 92rpx;
+  height: 80rpx;
+  flex: 0 0 80rpx;
   box-sizing: border-box;
   overflow: visible;
 }
 #hand-track {
-  height: 92rpx;
+  height: 80rpx;
   min-width: 100%;
-  padding: 0 18rpx;
+  padding: 0 2rpx;
   display: flex;
   align-items: flex-end;
   box-sizing: border-box;
 }
 .hand-card-slot {
   position: relative;
-  width: 34rpx;
-  height: 92rpx;
-  flex: 0 0 34rpx;
+  width: 26rpx;
+  height: 80rpx;
+  flex: 0 0 26rpx;
   overflow: visible;
   touch-action: manipulation;
 }
-.hand-card-slot:last-of-type { width: 56rpx; flex-basis: 56rpx; }
+.hand-card-slot:last-of-type { width: 48rpx; flex-basis: 48rpx; }
 .hand-card-slot playing-card {
   position: absolute;
   left: 0;
@@ -675,8 +675,8 @@
   #human-toolbar { height: 34rpx; flex-basis: 34rpx; }
   #hand-scroll,
   #hand-track,
-  .hand-card-slot { height: 86rpx; }
-  #hand-scroll { flex-basis: 86rpx; }
+  .hand-card-slot { height: 74rpx; }
+  #hand-scroll { flex-basis: 74rpx; }
   .hand-card-slot.selected playing-card { transform: translateY(-6rpx); }
   .gesture-hint { display: none; }
   .action-btn { min-height: 32rpx; }

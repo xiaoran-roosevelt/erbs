@@ -9,7 +9,7 @@
 
 /* ── 四种尺寸 ── */
 .card.large.portrait { width: 76rpx; height: 108rpx; }
-.card.medium.portrait { width: 56rpx; height: 80rpx; }
+.card.medium.portrait { width: 48rpx; height: 68rpx; }
 .card.small.portrait { width: 32rpx; height: 48rpx; }
 .card.small.landscape { width: 48rpx; height: 32rpx; }
 .card.compact.portrait { width: 56rpx; height: 80rpx; }
@@ -61,9 +61,9 @@
 .large .cs { font-size: 16rpx; }
 .large .cct { font-size: 34rpx; }
 
-.medium .cr { font-size: 17rpx; font-weight: 800; }
-.medium .cs { font-size: 12rpx; }
-.medium .cct { font-size: 24rpx; }
+.medium .cr { font-size: 15rpx; font-weight: 800; }
+.medium .cs { font-size: 10rpx; }
+.medium .cct { font-size: 20rpx; }
 
 .compact .cr { font-size: 18rpx; font-weight: 800; }
 .compact .cs { font-size: 12rpx; }

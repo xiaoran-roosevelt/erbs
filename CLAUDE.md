@@ -135,7 +135,7 @@ npm test        # 等价于 node --test tests/core.test.js tests/engine.test.js 
 ## 手机布局要点
 
 - 使用 `rpx` 单位（750rpx = 屏宽）
-- 人类手牌：牌 56×80rpx（playing-card medium 尺寸），命中槽 34rpx 宽（重叠 22rpx，末尾牌 56rpx 露全），`<scroll-view scroll-x>` 水平滚动
+- 人类手牌：牌 48×68rpx（playing-card medium 尺寸），命中槽 26rpx 宽（重叠 22rpx，末尾牌 48rpx 露全），横屏下一屏可看全 21 张（20×26+48=568rpx < 中列可用宽 582rpx），`<scroll-view scroll-x>` 水平滚动兜底
 - AI 手牌：32×48rpx（顶部）/ 48×32rpx（左右），纯装饰背面
 - 中央出牌区：CSS Grid 2列布局
 - 面板（喊牌/反牌/操作栏）：绝对定位浮层

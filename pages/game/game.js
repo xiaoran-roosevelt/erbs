@@ -860,7 +860,7 @@ Page({
         jokerType: c.jokerType,
         selected: selected,
         hintHighlight: !!(curHint && curHint.some(function (x) { return x.uid === c.uid; })),
-        zIndex: selected ? 1000 + index : index + 1,
+        zIndex: index + 1,
         ariaLabel: this._cardKey(c),
       };
     }.bind(this));

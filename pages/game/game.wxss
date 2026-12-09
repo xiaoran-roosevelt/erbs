@@ -518,7 +518,7 @@
   overflow: visible;
   touch-action: manipulation;
 }
-.hand-card-slot:last-of-type { width: 48rpx; flex-basis: 48rpx; }
+.hand-card-slot:last-of-type { width: 52rpx; flex-basis: 52rpx; }
 .hand-card-slot playing-card {
   position: absolute;
   left: 0;
@@ -528,12 +528,12 @@
   transition: transform .14s cubic-bezier(.22,.8,.3,1), filter .14s ease;
   pointer-events: none;
 }
-.hand-card-slot.selected playing-card { transform: translateY(-12rpx); }
+.hand-card-slot.selected playing-card { transform: translateY(-16rpx); }
 .hand-card-slot.hand-card-pressed playing-card { transform: translateY(-3rpx) scale(.97); filter: brightness(.92); }
 .hand-card-slot.selected.hand-card-pressed playing-card { transform: translateY(-10rpx) scale(.97); }
 .hand-locked .hand-card-slot { cursor: default; }
 .hand-locked .hand-card-slot playing-card { filter: saturate(.88) brightness(.94); }
-.hand-end-space { width: 18rpx; height: 1rpx; flex: 0 0 18rpx; }
+.hand-end-space { width: 10rpx; height: 1rpx; flex: 0 0 10rpx; }
 
 /* ══════════════════════════════════════════
    Toast
@@ -677,7 +677,7 @@
   #hand-track,
   .hand-card-slot { height: 74rpx; }
   #hand-scroll { flex-basis: 74rpx; }
-  .hand-card-slot.selected playing-card { transform: translateY(-6rpx); }
+  .hand-card-slot.selected playing-card { transform: translateY(-10rpx); }
   .gesture-hint { display: none; }
   .action-btn { min-height: 32rpx; }
   .back-slot-side { height: 4rpx; }
